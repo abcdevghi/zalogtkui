@@ -28,7 +28,7 @@ use crate::backend::core_manager::sanitize_filename;
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Upstream GitHub repository checked for desktop releases.
-pub const GITHUB_REPO: &str = "ReptalicaReborn/zalom3uiwindows";
+pub const GITHUB_REPO: &str = "abcdevghi/zalogtkui";
 
 /// Maximum accepted update artifact size (250 MiB).
 const MAX_UPDATE_BYTES: usize = 250 * 1024 * 1024;
