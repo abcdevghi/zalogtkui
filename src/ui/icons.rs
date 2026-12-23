@@ -1,5 +1,4 @@
-//! Self-contained Material Symbols Outlined SVG strings and dynamic M3E SVG shape generators
-//! (`DeliveryIcon`, `Cookie9Sided`, `SoftBurst`), drawn with GPUI.
+//! Self-contained symbolic-style SVG icons and GTK spinner/status generators drawn with GPUI.
 //!
 //! GPUI's `svg()` element loads SVGs through the app's [`AssetSource`] by path and draws them as a
 //! single-color mask tinted with `text_color`. The inline icon strings below are registered under a
@@ -58,7 +57,7 @@ impl AssetSource for AppAssets {
     }
 }
 
-/// A static Material Symbols SVG tinted to `color` at `size x size`.
+/// A static symbolic SVG icon tinted to `color` at `size x size`.
 pub fn svg_icon(svg_str: &'static str, size: f32, color: Color) -> Svg {
     let path = register_svg(Cow::Borrowed(svg_str.as_bytes()));
     svg().path(path).size(px(size)).flex_none().text_color(color)
@@ -71,7 +70,7 @@ pub fn svg_icon_rotated(svg_str: &'static str, size: f32, color: Color, turns: f
         .with_transformation(Transformation::rotate(Radians(turns * std::f32::consts::TAU)))
 }
 
-/// A generated single-color SVG (e.g. [`cookie_9_sided_svg`], [`soft_burst_svg`]) drawn as a
+/// A generated single-color SVG drawn as a
 /// `width x height` mask tinted with `color`. The fill baked into the source is ignored.
 pub fn svg_shape(svg_source: String, width: f32, height: f32, color: Color) -> Svg {
     let path = register_svg(Cow::Owned(svg_source.into_bytes()));
@@ -156,53 +155,11 @@ pub fn delivery_icon_svg(state: DeliveryState, tint: Color, bg: Color) -> String
     )
 }
 
-/// Generates an SVG for `MaterialShapes.Cookie9Sided` (9-scallop expressive organic badge for Login hero).
-pub fn cookie_9_sided_svg(fill: Color) -> String {
-    let fill_hex = color_to_hex(fill);
-    let mut pts = Vec::with_capacity(180);
-    let cx = 50.0_f64;
-    let cy = 50.0_f64;
-    let base_r = 41.5_f64;
-    let amp = 5.5_f64;
-    let lobes = 9.0_f64;
-    for i in 0..180 {
-        let theta = (i as f64) * std::f64::consts::TAU / 180.0;
-        let r = base_r + amp * (lobes * theta).cos();
-        let x = cx + r * theta.cos();
-        let y = cy + r * theta.sin();
-        pts.push(format!("{x:.2},{y:.2}"));
-    }
-    let path = format!("M{} Z", pts.join(" L"));
-    format!(
-        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><path d="{path}" fill="{fill_hex}"/></svg>"#
-    )
-}
-
-/// Generates an SVG for `MaterialShapes.SoftBurst` (10-point soft starburst for `FourXBadge` & 4x faster mode FAB).
-pub fn soft_burst_svg(fill: Color) -> String {
-    let fill_hex = color_to_hex(fill);
-    let mut pts = Vec::with_capacity(200);
-    let cx = 50.0_f64;
-    let cy = 50.0_f64;
-    let base_r = 39.5_f64;
-    let amp = 8.2_f64;
-    let lobes = 10.0_f64;
-    for i in 0..200 {
-        let theta = (i as f64) * std::f64::consts::TAU / 200.0;
-        let wave = (lobes * theta).cos();
-        let r = base_r + amp * wave.signum() * wave.abs().powf(0.85);
-        let x = cx + r * theta.cos();
-        let y = cy + r * theta.sin();
-        pts.push(format!("{x:.2},{y:.2}"));
-    }
-    let path = format!("M{} Z", pts.join(" L"));
-    format!(
-        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><path d="{path}" fill="{fill_hex}"/></svg>"#
-    )
-}
+/// Filled quarter-ring arc with rounded caps for the rotating GTK4 `GtkSpinner`.
+pub const ICON_SPINNER_ARC: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="currentColor" d="M12 1.75A10.25 10.25 0 0 1 22.25 12a1.25 1.25 0 0 1-2.5 0A7.75 7.75 0 0 0 12 4.25a1.25 1.25 0 0 1 0-2.5Z"/></svg>"##;
 
 // ============================================================================
-// Material Symbols Outlined SVG Paths (24x24 viewBox, filled currentColor)
+// Symbolic Icon SVG Paths (24x24 viewBox, currentColor)
 // ============================================================================
 
 pub const ICON_SEARCH: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="currentColor" d="M15.5 14h-.79l-.28-.27A6.47 6.47 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/></svg>"##;

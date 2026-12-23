@@ -23,7 +23,7 @@ use crate::ui::icons::{
 };
 use crate::ui::motion::{self, Motion};
 use crate::ui::runtime::InputOptions;
-use crate::ui::theme::{elevation_shadow, Color, M3Palette};
+use crate::ui::theme::{elevation_shadow, Color, GtkPalette};
 use crate::ui::typography as ty;
 use crate::ui::widgets::{self, col, hscroll_area, pressable, row, scroll_area};
 use crate::ui::{ComposerPanel, Message, ZaloApp};
@@ -60,7 +60,7 @@ fn panel_height(panel: ComposerPanel) -> f32 {
 const SWITCHER_HEIGHT: f32 = 48.0;
 
 /// `EmojiStickerDrawer`'s connected Emoji | Stickers toggle.
-fn emoji_sticker_switcher(panel: ComposerPanel, p: &M3Palette, motion: Motion, cx: &Context<ZaloApp>) -> Div {
+fn emoji_sticker_switcher(panel: ComposerPanel, p: &GtkPalette, motion: Motion, cx: &Context<ZaloApp>) -> Div {
     div().w_full().max_w(px(320.0)).pb(px(8.0)).child(widgets::connected_button_group(
         "composer-drawer-tabs",
         vec![
@@ -86,11 +86,10 @@ fn rise_staggered<E>(el: E, id: String, index: usize, motion: Motion) -> impl In
 where
     E: IntoElement + Styled + 'static,
 {
-    if index >= 12 {
+    if motion.reduced || index >= 12 {
         return el.into_any_element();
     }
-    let base = if motion.expressive { 380.0 } else { 700.0 };
-    let spring = motion::m3_spring(0.9, base / (1.0 + 0.22 * index as f32));
+    let spring = motion::gtk_spring(1.0, 900.0 / (1.0 + 0.18 * index as f32));
     el.with_spring(
         id,
         SpringAnimation::new(spring).to(1.0_f32).from(0.0_f32),
@@ -120,7 +119,7 @@ fn attachment_tile(
     bg: Color,
     fg: Color,
     msg: Message,
-    p: &M3Palette,
+    p: &GtkPalette,
     motion: Motion,
     cx: &Context<ZaloApp>,
 ) -> impl IntoElement {
@@ -150,7 +149,7 @@ fn attachment_tile(
 }
 
 /// `ReplyPreview`: inside the composer field, a `surfaceContainerHighest` card with a primary bar.
-fn reply_preview(reply: &ChatMessage, p: &M3Palette, motion: Motion, cx: &Context<ZaloApp>) -> Div {
+fn reply_preview(reply: &ChatMessage, p: &GtkPalette, motion: Motion, cx: &Context<ZaloApp>) -> Div {
     let who = if reply.is_self {
         "yourself".to_string()
     } else if reply.from_name.is_empty() {
@@ -197,7 +196,7 @@ fn reply_preview(reply: &ChatMessage, p: &M3Palette, motion: Motion, cx: &Contex
 }
 
 /// A suggestion row used by the mention and quick reply lists.
-fn suggestion_row(id: String, p: &M3Palette, motion: Motion, msg: Message, cx: &Context<ZaloApp>) -> widgets::Pressable {
+fn suggestion_row(id: String, p: &GtkPalette, motion: Motion, msg: Message, cx: &Context<ZaloApp>) -> widgets::Pressable {
     pressable(id, p.on_surface)
         .radius(12.0)
         .motion(motion)
@@ -212,14 +211,14 @@ fn suggestion_row(id: String, p: &M3Palette, motion: Motion, msg: Message, cx: &
 pub fn view_composer(
     app: &ZaloApp,
     thread: &ThreadSummary,
-    p: &M3Palette,
+    p: &GtkPalette,
     window: &mut Window,
     cx: &mut Context<ZaloApp>,
 ) -> AnyElement {
     let motion = app.motion();
     let key = thread.key();
     let is_group = thread.kind == "group";
-    let mut stack = col().w_full().bg(p.chat.chat_bg);
+    let mut stack = col().w_full();
 
     // A group where only the owner and deputies may post: say so instead of a field Zalo would refuse.
     let can_send = !is_group
@@ -320,7 +319,11 @@ pub fn view_composer(
                                 .gap(px(12.0))
                                 .child(widgets::avatar(
                                     &m.name,
-                                    None,
+                                    if !m.avatar.trim().is_empty() {
+                                        app.avatar_image(&m.avatar)
+                                    } else {
+                                        app.user_avatar(&m.id)
+                                    },
                                     &m.id,
                                     false,
                                     32.0,
@@ -638,7 +641,7 @@ fn drawer_panel(
     thread: &ThreadSummary,
     panel: ComposerPanel,
     is_group: bool,
-    p: &M3Palette,
+    p: &GtkPalette,
     motion: Motion,
     window: &mut Window,
     cx: &mut Context<ZaloApp>,

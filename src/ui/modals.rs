@@ -19,7 +19,7 @@ use crate::ui::icons::{
     ICON_FINGERPRINT, ICON_LOCK, ICON_PHOTO, ICON_SYNC,
 };
 use crate::ui::motion::{self, Enter};
-use crate::ui::theme::{Color, M3Palette};
+use crate::ui::theme::{Color, GtkPalette};
 use crate::ui::typography as ty;
 use crate::ui::widgets::{
     self, avatar, button, button_with_icon, col, dialog, divider, icon_button, pressable, row,
@@ -41,11 +41,11 @@ fn dialog_body() -> Div {
     col().w_full().p(px(24.0)).gap(px(16.0))
 }
 
-fn headline(title: impl Into<SharedString>, p: &M3Palette) -> Div {
+fn headline(title: impl Into<SharedString>, p: &GtkPalette) -> Div {
     ty::headline_small(title).text_color(p.on_surface)
 }
 
-fn muted(text: impl Into<SharedString>, p: &M3Palette) -> Div {
+fn muted(text: impl Into<SharedString>, p: &GtkPalette) -> Div {
     ty::body_medium(text).text_color(p.on_surface_variant)
 }
 
@@ -54,7 +54,7 @@ fn actions(children: Vec<AnyElement>) -> Div {
     row().w_full().justify_end().gap(px(8.0)).children(children)
 }
 
-/// M3 text button: `labelLarge` in `color`, pill state layer.
+/// GTK flat text button: `labelLarge` in `color` with rounded hover state.
 fn text_button(
     id: impl Into<ElementId>,
     label: &'static str,
@@ -83,7 +83,7 @@ fn small_button(
     filled: bool,
     message: Message,
     app: &ZaloApp,
-    p: &M3Palette,
+    p: &GtkPalette,
     cx: &Context<ZaloApp>,
 ) -> AnyElement {
     let fg = if filled { p.on_primary } else { p.primary };
@@ -116,7 +116,7 @@ fn field(
     placeholder: &'static str,
     on_change: impl Fn(String) -> Message + 'static,
     submit: Option<Message>,
-    p: &M3Palette,
+    p: &GtkPalette,
     window: &mut Window,
     cx: &mut Context<ZaloApp>,
 ) -> AnyElement {
@@ -132,15 +132,15 @@ fn field(
     widgets::text_field(&input, None, p).into_any_element()
 }
 
-fn empty_note(text: &'static str, p: &M3Palette) -> Div {
+fn empty_note(text: &'static str, p: &GtkPalette) -> Div {
     div().py(px(24.0)).w_full().child(muted(text, p).text_center())
 }
 
-fn list_card(p: &M3Palette) -> Div {
+fn list_card(p: &GtkPalette) -> Div {
     row().w_full().px(px(12.0)).py(px(10.0)).gap(px(10.0)).rounded(px(16.0)).bg(p.surface_container)
 }
 
-fn check_box(checked: bool, p: &M3Palette) -> Div {
+fn check_box(checked: bool, p: &GtkPalette) -> Div {
     let b = div().size(px(20.0)).flex_none().rounded(px(6.0)).flex().items_center().justify_center();
     if checked {
         b.bg(p.primary).child(svg_icon(ICON_CHECK, 16.0, p.on_primary))
@@ -156,7 +156,7 @@ fn check_box(checked: bool, p: &M3Palette) -> Div {
 /// The app lock screen: PIN entry, Windows Hello, or both.
 pub fn view_app_lock(
     app: &ZaloApp,
-    p: &M3Palette,
+    p: &GtkPalette,
     window: &mut Window,
     cx: &mut Context<ZaloApp>,
 ) -> AnyElement {
@@ -287,7 +287,7 @@ pub fn view_app_lock(
 }
 
 /// The lock card, centred on the window's background.
-fn lock_backdrop(card: Div, p: &M3Palette) -> AnyElement {
+fn lock_backdrop(card: Div, p: &GtkPalette) -> AnyElement {
     div()
         .id("lock-backdrop")
         .occlude()
@@ -309,7 +309,7 @@ fn lock_backdrop(card: Div, p: &M3Palette) -> AnyElement {
 pub fn view_modal(
     app: &ZaloApp,
     modal: &ActiveModal,
-    p: &M3Palette,
+    p: &GtkPalette,
     progress: f32,
     window: &mut Window,
     cx: &mut Context<ZaloApp>,
@@ -364,7 +364,7 @@ const CONTACT_TABS: [(ContactsTab, &str); 6] = [
 fn contacts(
     app: &ZaloApp,
     tab: ContactsTab,
-    p: &M3Palette,
+    p: &GtkPalette,
     window: &mut Window,
     cx: &mut Context<ZaloApp>,
 ) -> AnyElement {
@@ -428,7 +428,7 @@ fn contacts(
                             },
                             &*cx,
                         )
-                        .child(avatar(&f.name, app.image(&f.avatar), &format!("user:{}", f.id), false, 40.0, hide, p))
+                        .child(avatar(&f.name, app.avatar_image(&f.avatar).or_else(|| app.user_avatar(&f.id)), &format!("user:{}", f.id), false, 40.0, hide, p))
                         .child(
                             ty::body_large(f.name.clone())
                                 .text_color(p.on_surface)
@@ -450,7 +450,7 @@ fn contacts(
                 list = list.child(
                     list_card(p)
                         .flex_none()
-                        .child(avatar(&req.name, app.image(&req.avatar), &format!("user:{}", req.id), false, 40.0, hide, p))
+                        .child(avatar(&req.name, app.avatar_image(&req.avatar).or_else(|| app.user_avatar(&req.id)), &format!("user:{}", req.id), false, 40.0, hide, p))
                         .child(
                             col()
                                 .flex_1()
@@ -489,7 +489,7 @@ fn contacts(
                 list = list.child(
                     list_card(p)
                         .flex_none()
-                        .child(avatar(&req.name, app.image(&req.avatar), &format!("user:{}", req.id), false, 40.0, hide, p))
+                        .child(avatar(&req.name, app.avatar_image(&req.avatar).or_else(|| app.user_avatar(&req.id)), &format!("user:{}", req.id), false, 40.0, hide, p))
                         .child(ty::body_large(req.name.clone()).text_color(p.on_surface).flex_1().min_w(px(0.0)).truncate())
                         .child(small_button(
                             sid(format!("cancel-{}", req.id)),
@@ -539,7 +539,7 @@ fn contacts(
                     .gap(px(12.0))
                     .rounded(px(20.0))
                     .bg(p.surface_container)
-                    .child(avatar(&u.name, app.image(&u.avatar), &format!("user:{}", u.id), false, 48.0, hide, p))
+                    .child(avatar(&u.name, app.avatar_image(&u.avatar).or_else(|| app.user_avatar(&u.id)), &format!("user:{}", u.id), false, 48.0, hide, p))
                     .child(
                         col()
                             .flex_1()
@@ -601,7 +601,7 @@ fn contacts(
                         .gap(px(12.0))
                         .on_click_msg(Message::ToggleNewGroupMember(f.id.clone()), &*cx)
                         .child(check_box(checked, p))
-                        .child(avatar(&f.name, app.image(&f.avatar), &format!("user:{}", f.id), false, 32.0, hide, p))
+                        .child(avatar(&f.name, app.avatar_image(&f.avatar).or_else(|| app.user_avatar(&f.id)), &format!("user:{}", f.id), false, 32.0, hide, p))
                         .child(ty::body_medium(f.name.clone()).text_color(p.on_surface).flex_1().min_w(px(0.0)).truncate()),
                 );
             }
@@ -694,7 +694,7 @@ fn contacts(
 // Forward
 // ============================================================================
 
-fn forward(app: &ZaloApp, count: usize, p: &M3Palette, cx: &Context<ZaloApp>) -> AnyElement {
+fn forward(app: &ZaloApp, count: usize, p: &GtkPalette, cx: &Context<ZaloApp>) -> AnyElement {
     let motion = app.motion();
     let mut list = scroll_area("forward-list").h(px(320.0)).gap(px(2.0));
     for t in &app.threads {
@@ -714,7 +714,7 @@ fn forward(app: &ZaloApp, count: usize, p: &M3Palette, cx: &Context<ZaloApp>) ->
                 .gap(px(12.0))
                 .on_click_msg(Message::ToggleForwardTarget(key.clone()), cx)
                 .child(check_box(selected, p))
-                .child(avatar(&t.name, app.image(&t.avatar), &key, t.kind == "group", 36.0, app.settings.hide_avatars, p))
+                .child(avatar(&t.name, app.avatar_image(&t.avatar).or_else(|| (t.kind == "user").then(|| app.user_avatar(&t.id)).flatten()), &key, t.kind == "group", 36.0, app.settings.hide_avatars, p))
                 .child(ty::body_large(t.name.clone()).text_color(p.on_surface).flex_1().min_w(px(0.0)).truncate()),
         );
     }
@@ -749,17 +749,17 @@ fn switch_row(
     on: bool,
     message: Message,
     app: &ZaloApp,
-    p: &M3Palette,
+    p: &GtkPalette,
     cx: &Context<ZaloApp>,
 ) -> Div {
     row()
         .w_full()
         .gap(px(12.0))
         .child(ty::body_large(label).text_color(p.on_surface).flex_1())
-        .child(widgets::m3_switch(id, on, p, app.motion(), message, cx))
+        .child(widgets::gtk_switch(id, on, p, app.motion(), message, cx))
 }
 
-fn create_poll(app: &ZaloApp, p: &M3Palette, window: &mut Window, cx: &mut Context<ZaloApp>) -> AnyElement {
+fn create_poll(app: &ZaloApp, p: &GtkPalette, window: &mut Window, cx: &mut Context<ZaloApp>) -> AnyElement {
     let motion = app.motion();
     let question = field(
         app,
@@ -860,7 +860,7 @@ fn add_group_members(
     app: &ZaloApp,
     group_id: &str,
     group_name: &str,
-    p: &M3Palette,
+    p: &GtkPalette,
     cx: &Context<ZaloApp>,
 ) -> AnyElement {
     let motion = app.motion();
@@ -893,7 +893,7 @@ fn add_group_members(
                 .child(check_box(selected, p))
                 .child(avatar(
                     &f.name,
-                    app.image(&f.avatar),
+                    app.avatar_image(&f.avatar).or_else(|| app.user_avatar(&f.id)),
                     &f.id,
                     false,
                     36.0,
@@ -940,7 +940,7 @@ fn add_group_members(
 // History sync
 // ============================================================================
 
-fn history_sync(app: &ZaloApp, p: &M3Palette, cx: &Context<ZaloApp>) -> AnyElement {
+fn history_sync(app: &ZaloApp, p: &GtkPalette, cx: &Context<ZaloApp>) -> AnyElement {
     let hs = &app.history_sync;
     let running = matches!(
         hs.state.as_str(),
@@ -1000,7 +1000,7 @@ fn history_sync(app: &ZaloApp, p: &M3Palette, cx: &Context<ZaloApp>) -> AnyEleme
                 .child(icon)
                 .child(ty::body_medium(message).text_color(p.on_surface).flex_1().min_w(px(0.0))),
         )
-        .child(widgets::wavy_progress("sync-wave", progress, p))
+        .child(widgets::progress_bar("sync-wave", progress, p))
         .child(muted(
             format!(
                 "State: {} \u{B7} Imported: {} / {}",
@@ -1019,7 +1019,7 @@ fn history_sync(app: &ZaloApp, p: &M3Palette, cx: &Context<ZaloApp>) -> AnyEleme
 // Saved messages
 // ============================================================================
 
-fn saved_messages(app: &ZaloApp, p: &M3Palette, cx: &Context<ZaloApp>) -> AnyElement {
+fn saved_messages(app: &ZaloApp, p: &GtkPalette, cx: &Context<ZaloApp>) -> AnyElement {
     let mut list = scroll_area("saved-list").h(px(360.0)).gap(px(8.0));
     for sm in &app.settings.saved_messages {
         list = list.child(
@@ -1076,7 +1076,7 @@ fn lightbox(
     app: &ZaloApp,
     url: &str,
     title: &str,
-    p: &M3Palette,
+    p: &GtkPalette,
     progress: f32,
     cx: &Context<ZaloApp>,
 ) -> AnyElement {
@@ -1383,10 +1383,9 @@ fn lightbox(
             "Open externally",
             ButtonKind::Outlined,
             &lightbox_outline_palette(p),
-            Message::OpenAttachment {
+            Message::OpenDownloadedFile {
                 url: url.to_string(),
-                name: title.to_string(),
-                ext: None,
+                suggested_name: title.to_string(),
             },
             cx,
         ));
@@ -1418,7 +1417,7 @@ fn lightbox(
 }
 
 /// The outlined "Open externally" button sits on the dark scrim, so it uses light content colors.
-fn lightbox_outline_palette(p: &M3Palette) -> M3Palette {
+fn lightbox_outline_palette(p: &GtkPalette) -> GtkPalette {
     let mut q = *p;
     q.primary = Color::from_rgba(1.0, 1.0, 1.0, 0.92);
     q.outline = Color::from_rgba(1.0, 1.0, 1.0, 0.5);
@@ -1429,7 +1428,7 @@ fn lightbox_outline_palette(p: &M3Palette) -> M3Palette {
 // Mute / Delete
 // ============================================================================
 
-fn mute(app: &ZaloApp, tref: &crate::models::ThreadRef, p: &M3Palette, cx: &Context<ZaloApp>) -> AnyElement {
+fn mute(app: &ZaloApp, tref: &crate::models::ThreadRef, p: &GtkPalette, cx: &Context<ZaloApp>) -> AnyElement {
     let options: [(&str, &str); 5] = [
         ("1 hour", "1h"),
         ("4 hours", "4h"),
@@ -1464,7 +1463,7 @@ fn mute(app: &ZaloApp, tref: &crate::models::ThreadRef, p: &M3Palette, cx: &Cont
         .into_any_element()
 }
 
-fn delete(app: &ZaloApp, tref: &crate::models::ThreadRef, p: &M3Palette, cx: &Context<ZaloApp>) -> AnyElement {
+fn delete(app: &ZaloApp, tref: &crate::models::ThreadRef, p: &GtkPalette, cx: &Context<ZaloApp>) -> AnyElement {
     dialog_body()
         .child(headline("Delete conversation?", p))
         .child(muted("The chat history is deleted for you. Others in the chat still see it.", p))
@@ -1485,7 +1484,7 @@ fn pending_row(
     text: String,
     when_ms: i64,
     remove: Message,
-    p: &M3Palette,
+    p: &GtkPalette,
     cx: &Context<ZaloApp>,
 ) -> AnyElement {
     list_card(p)
@@ -1505,7 +1504,7 @@ fn pending_row(
         .into_any_element()
 }
 
-fn schedule(app: &ZaloApp, p: &M3Palette, window: &mut Window, cx: &mut Context<ZaloApp>) -> AnyElement {
+fn schedule(app: &ZaloApp, p: &GtkPalette, window: &mut Window, cx: &mut Context<ZaloApp>) -> AnyElement {
     let motion = app.motion();
     let input = field(
         app,
@@ -1556,7 +1555,7 @@ fn reminder(
     thread_key: &str,
     thread_name: &str,
     body: &str,
-    p: &M3Palette,
+    p: &GtkPalette,
     window: &mut Window,
     cx: &mut Context<ZaloApp>,
 ) -> AnyElement {

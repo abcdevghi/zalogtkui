@@ -36,7 +36,7 @@ use crate::ui::icons::{
 };
 use crate::ui::motion::{self, Motion};
 use crate::ui::runtime::InputOptions;
-use crate::ui::theme::M3Palette;
+use crate::ui::theme::GtkPalette;
 use crate::ui::typography::{self as ty, BOLD, MEDIUM, SEMIBOLD};
 use crate::ui::widgets::{
     avatar, bare_input, bottom_sheet, button, col, connected_button_group, count_badge, divider,
@@ -111,7 +111,7 @@ impl Seen {
 
 /// Per-frame render context shared by every list item.
 struct Env {
-    p: M3Palette,
+    p: GtkPalette,
     motion: Motion,
     now: i64,
     seen: Seen,
@@ -366,7 +366,7 @@ pub(super) struct ThreadListItems {
 /// The chat list pane. `narrow`: the list fills the window (single-pane layout).
 pub fn view_thread_list(
     app: &ZaloApp,
-    p: &M3Palette,
+    p: &GtkPalette,
     narrow: bool,
     window: &mut Window,
     cx: &mut Context<ZaloApp>,
@@ -553,9 +553,9 @@ pub fn view_thread_list(
 // ============================================================================
 
 /// `MediumFlexibleTopAppBar` (expanded): a 64px action row, then the headline title.
-fn medium_top_bar(app: &ZaloApp, p: &M3Palette, cx: &mut Context<ZaloApp>) -> Div {
+fn medium_top_bar(app: &ZaloApp, p: &GtkPalette, cx: &mut Context<ZaloApp>) -> Div {
     let own_name = app.status.own_name.as_deref().unwrap_or("Me");
-    let own_avatar = app.status.own_avatar.as_deref().and_then(|u| app.image(u));
+    let own_avatar = app.status.own_avatar.as_deref().and_then(|u| app.avatar_image(u));
     let own_key = app.status.own_id.clone().unwrap_or_else(|| "me".to_string());
     let motion = app.motion();
 
@@ -666,7 +666,7 @@ fn medium_top_bar(app: &ZaloApp, p: &M3Palette, cx: &mut Context<ZaloApp>) -> Di
 /// `SearchTopBar`: back arrow and a 44px pill field in `surfaceContainerHigh`.
 fn search_top_bar(
     app: &ZaloApp,
-    p: &M3Palette,
+    p: &GtkPalette,
     window: &mut Window,
     cx: &mut Context<ZaloApp>,
 ) -> Div {
@@ -723,14 +723,14 @@ fn render_item(
     app: &ZaloApp,
     env: &Env,
     ix: usize,
-    _window: &mut Window,
+    window: &mut Window,
     cx: &mut Context<ZaloApp>,
 ) -> AnyElement {
     let p = &env.p;
     let Some(item) = env.items.get(ix) else {
         return div().into_any_element();
     };
-    match item {
+    let el = match item {
         Item::Banner(kind) => match kind {
             BannerKind::Disconnected => status_banner(
                 "Can't reach Zalo. Reconnecting…",
@@ -783,7 +783,9 @@ fn render_item(
             .child(ty::body_large(format!("No results for “{q}”")).text_color(p.on_surface_variant))
             .into_any_element(),
         Item::Footer => div().h(px(12.0)).w_full().into_any_element(),
-    }
+    };
+    app.schedule_wanted_pictures_if_needed(window, cx);
+    el
 }
 
 /// `StatusBanner`: a tinted card with an icon, text and a text button.
@@ -793,7 +795,7 @@ fn status_banner(
     message: Message,
     bg: crate::ui::theme::Color,
     fg: crate::ui::theme::Color,
-    p: &M3Palette,
+    p: &GtkPalette,
     cx: &mut Context<ZaloApp>,
 ) -> AnyElement {
     div()
@@ -859,7 +861,7 @@ fn filters_row(app: &ZaloApp, env: &Env, unread_chats: usize, cx: &mut Context<Z
 }
 
 /// Zalo label filter chips.
-fn labels_row(app: &ZaloApp, p: &M3Palette, cx: &mut Context<ZaloApp>) -> AnyElement {
+fn labels_row(app: &ZaloApp, p: &GtkPalette, cx: &mut Context<ZaloApp>) -> AnyElement {
     let mut chips = hscroll_area("tl-labels").w_full().gap(px(8.0)).px(px(16.0)).pb(px(4.0));
     chips = chips.child(filter_chip(
         "tl-label-all",
@@ -1130,9 +1132,12 @@ fn thread_row(
         bottom_line = bottom_line.child(div().ml(px(6.0)).flex_none().child(badge));
     }
 
+    let avatar_img = app
+        .avatar_image(&thread.avatar)
+        .or_else(|| (!is_group).then(|| app.user_avatar(&thread.id)).flatten());
     let avatar_el = avatar(
         &thread.name,
-        app.image(&thread.avatar),
+        avatar_img,
         &key,
         is_group,
         46.0,
@@ -1228,7 +1233,7 @@ fn contact_row(
         .on_click_msg(Message::OpenUserThread { user_id: id.clone(), name: name.clone() }, cx)
         .child(avatar(
             &name,
-            app.image(&avatar_url),
+            app.avatar_image(&avatar_url).or_else(|| app.user_avatar(&id)),
             &format!("user:{id}"),
             false,
             40.0,
@@ -1262,7 +1267,9 @@ fn hit_row(
     } else {
         hit.thread_id.clone()
     };
-    let avatar_img = thread.and_then(|t| app.image(&t.avatar));
+    let avatar_img = thread
+        .and_then(|t| app.avatar_image(&t.avatar))
+        .or_else(|| (hit.thread_kind == "user").then(|| app.user_avatar(&hit.thread_id)).flatten());
     let snippet: AnyElement = if app.settings.hide_previews {
         ty::body_medium("Message hidden")
             .truncate()
@@ -1277,10 +1284,10 @@ fn hit_row(
             ..Default::default()
         };
         div()
-            .font_family(ty::ROBOTO)
-            .text_size(px(14.0))
+            .font_family(ty::ui_font())
+            .text_size(ty::text_px(14.0))
             .font_weight(ty::REGULAR)
-            .line_height(px(20.0))
+            .line_height(ty::text_px(20.0))
             .truncate()
             .text_color(p.on_surface_variant)
             .child(StyledText::new(shown).with_highlights(ranges.into_iter().map(|r| (r, style))))
@@ -1394,7 +1401,7 @@ fn highlight_snippet(text: &str, q_folded: &str) -> (String, Vec<std::ops::Range
 fn thread_actions_sheet(
     app: &ZaloApp,
     thread: &ThreadSummary,
-    p: &M3Palette,
+    p: &GtkPalette,
     progress: f32,
     cx: &mut Context<ZaloApp>,
 ) -> AnyElement {
@@ -1432,7 +1439,8 @@ fn thread_actions_sheet(
         .gap(px(14.0))
         .child(avatar(
             &thread.name,
-            app.image(&thread.avatar),
+            app.avatar_image(&thread.avatar)
+                .or_else(|| (!is_group).then(|| app.user_avatar(&thread.id)).flatten()),
             &key,
             is_group,
             44.0,

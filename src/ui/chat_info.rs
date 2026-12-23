@@ -5,7 +5,7 @@
 //!
 //! Motion: the sections rise in with a short stagger when the drawer opens, accent swatches morph from
 //! circle to rounded square with a ring that springs in, the invite-link switch springs, member and
-//! note lists grow with presence and a rotating chevron, and every row has a hover layer and ripple.
+//! note lists grow with presence and a rotating chevron, and every row has a crisp GTK hover highlight.
 
 use std::rc::Rc;
 use std::time::Duration;
@@ -24,10 +24,10 @@ use crate::ui::icons::{
     ICON_PIN_OUTLINED, ICON_REMINDER, ICON_SEARCH, ICON_STAR, ICON_TIMER, ICON_UNMUTE,
 };
 use crate::ui::motion::{self, Motion};
-use crate::ui::theme::{accent_swatch_color, hex, lerp_color, Color, M3Palette, Radius};
+use crate::ui::theme::{accent_swatch_color, hex, lerp_color, Color, GtkPalette, Radius};
 use crate::ui::typography::{self as ty, BOLD, MEDIUM, SEMIBOLD};
 use crate::ui::widgets::{
-    avatar, hscroll_area, icon_button, m3_switch, pill_chip, pressable, row, rounded_image,
+    avatar, hscroll_area, icon_button, gtk_switch, pill_chip, pressable, row, rounded_image,
     scroll_area,
 };
 use crate::ui::{InputOptions, Message, ThreadInfoState, ZaloApp};
@@ -46,7 +46,7 @@ const NOTE_ROW_H: f32 = 44.0;
 pub fn view_chat_info(
     app: &ZaloApp,
     thread: &ThreadSummary,
-    p: &M3Palette,
+    p: &GtkPalette,
     window: &mut Window,
     cx: &mut Context<ZaloApp>,
 ) -> AnyElement {
@@ -99,7 +99,8 @@ pub fn view_chat_info(
         .items_center()
         .child(avatar(
             &thread.name,
-            app.image(&thread.avatar),
+            app.avatar_image(&thread.avatar)
+                .or_else(|| (!is_group).then(|| app.user_avatar(&thread.id)).flatten()),
             &key,
             is_group,
             92.0,
@@ -343,7 +344,7 @@ pub fn view_chat_info(
                     .on_click_msg(toggle_link, cx)
                     .child(link_header(row().flex_1().min_w(px(0.0)).gap(px(14.0))))
                     // The row itself toggles; the switch only mirrors the state (matches settings.rs).
-                    .child(m3_switch(rid("invite-switch"), link_enabled, &p, motion, Message::Noop, cx)),
+                    .child(gtk_switch(rid("invite-switch"), link_enabled, &p, motion, Message::Noop, cx)),
             );
         } else if link_enabled && !link_url.is_empty() {
             link_card = link_card.child(link_header(
@@ -425,10 +426,16 @@ pub fn view_chat_info(
                             && !is_creator
                             && !is_self_user
                             && (can_manage_deputies || !is_dep);
+                        let member_avatar = if !m.avatar.trim().is_empty() {
+                            app.avatar_image(&m.avatar)
+                        } else {
+                            app.user_avatar(&m.id)
+                        };
                         member_row(
                             rid(&format!("member-{idx}")),
                             &m.id,
                             &m.name,
+                            member_avatar,
                             is_dep,
                             is_creator,
                             can_manage_deputies && !is_self_user,
@@ -544,7 +551,7 @@ pub fn view_chat_info(
                             .on_click_msg(Message::SelectThread(g.thread_ref()), cx)
                             .child(avatar(
                                 &g_name,
-                                app.image(&g.avatar),
+                                app.avatar_image(&g.avatar),
                                 &g.key(),
                                 true,
                                 36.0,
@@ -982,7 +989,7 @@ fn rise(el: AnyElement, id: SharedString, index: usize, motion: Motion) -> AnyEl
 }
 
 /// `InfoSectionCard`: 24px rounded `surfaceContainerLow`, 16px from the drawer edges.
-fn info_card(content: Div, p: &M3Palette) -> Div {
+fn info_card(content: Div, p: &GtkPalette) -> Div {
     div().w_full().px(px(16.0)).child(
         div()
             .w_full()
@@ -994,7 +1001,7 @@ fn info_card(content: Div, p: &M3Palette) -> Div {
 }
 
 /// Card heading: `titleSmall` SemiBold with an optional trailing count or hint.
-fn card_title(title: &str, trailing: Option<String>, p: &M3Palette) -> Div {
+fn card_title(title: &str, trailing: Option<String>, p: &GtkPalette) -> Div {
     let mut r = row()
         .w_full()
         .pt(px(16.0))
@@ -1012,7 +1019,7 @@ fn card_title(title: &str, trailing: Option<String>, p: &M3Palette) -> Div {
     r
 }
 
-fn divider(p: &M3Palette) -> Div {
+fn divider(p: &GtkPalette) -> Div {
     div()
         .w_full()
         .px(px(16.0))
@@ -1029,7 +1036,7 @@ fn info_row(
     trailing: Option<String>,
     destructive: bool,
     on_press: Option<Message>,
-    p: &M3Palette,
+    p: &GtkPalette,
     motion: Motion,
     cx: &Context<ZaloApp>,
 ) -> AnyElement {
@@ -1077,7 +1084,7 @@ fn info_label(label: &str, tint: Color) -> Div {
 fn text_button(
     id: SharedString,
     label: &str,
-    p: &M3Palette,
+    p: &GtkPalette,
     motion: Motion,
     msg: Message,
     cx: &Context<ZaloApp>,
@@ -1106,7 +1113,7 @@ fn inline_input(
     on_submit: Message,
     action: &'static str,
     action_id: SharedString,
-    p: &M3Palette,
+    p: &GtkPalette,
     motion: Motion,
     window: &mut Window,
     cx: &mut Context<ZaloApp>,
@@ -1151,7 +1158,7 @@ fn quick_action(
     index: usize,
     count: usize,
     msg: Message,
-    p: &M3Palette,
+    p: &GtkPalette,
     motion: Motion,
     cx: &Context<ZaloApp>,
 ) -> AnyElement {
@@ -1199,7 +1206,7 @@ fn accent_default_chip(
     id: SharedString,
     selected: bool,
     key: String,
-    p: &M3Palette,
+    p: &GtkPalette,
     motion: Motion,
     cx: &Context<ZaloApp>,
 ) -> AnyElement {
@@ -1243,12 +1250,12 @@ fn accent_swatch(
     accent: ChatAccent,
     selected: bool,
     key: String,
-    p: &M3Palette,
+    p: &GtkPalette,
     motion: Motion,
     cx: &Context<ZaloApp>,
 ) -> AnyElement {
     let swatch = accent_swatch_color(accent);
-    let check = if accent == ChatAccent::Gold { hex(0x1A1206) } else { Color::WHITE };
+    let check = if accent == ChatAccent::Amber { hex(0x1A1206) } else { Color::WHITE };
     let ring = p.on_surface;
     let msg = Message::SetChatAccent {
         thread_key: key,
@@ -1279,20 +1286,21 @@ fn accent_swatch(
         .into_any_element()
 }
 
-/// One member row with a ripple, creator / deputy badges and, for the group's owner, the deputy
+/// One member row with a GTK hover layer, creator / deputy badges and, for the group's owner, the deputy
 /// toggle.
 #[allow(clippy::too_many_arguments)]
 fn member_row(
     id: SharedString,
     user_id: &str,
     name: &str,
+    member_avatar: Option<crate::ui::pictures::Picture>,
     is_deputy: bool,
     is_creator: bool,
     can_manage_deputies: bool,
     can_remove: bool,
     group_id: &str,
     hide_avatars: bool,
-    p: &M3Palette,
+    p: &GtkPalette,
     motion: Motion,
     cx: &Context<ZaloApp>,
 ) -> AnyElement {
@@ -1318,7 +1326,7 @@ fn member_row(
         .flex_row()
         .items_center()
         .gap(px(10.0))
-        .child(avatar(name, None, user_id, false, 36.0, hide_avatars, p))
+        .child(avatar(name, member_avatar, user_id, false, 36.0, hide_avatars, p))
         .child(name_col);
     if can_manage_deputies && !is_creator {
         r = r.child(text_button(
@@ -1363,7 +1371,7 @@ fn expandable(
     preview: usize,
     row_h: f32,
     noun: &str,
-    p: &M3Palette,
+    p: &GtkPalette,
     motion: Motion,
     window: &mut Window,
     cx: &mut Context<ZaloApp>,

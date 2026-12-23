@@ -1,25 +1,20 @@
-//! Material 3 Expressive login screen (`LoginScreen.kt`): `Cookie9Sided` hero that slowly turns
-//! and breathes, a white QR card that fades in when the code arrives, live "Scanned by ..."
-//! status, an expandable "How to log in" guide and logged-out banners.
+//! GTK4 / Libadwaita login screen: centered AdwStatusPage icon frame (or QR card when ready),
+//! live "Scanned by ..." status, expandable login guide, and logged-out banners.
 
 use std::cell::RefCell;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
-use std::time::Duration;
 
 use base64::Engine as _;
 use gpui_kit::{
-    div, img, px, size, Animation, AnimationExt as _, AnyElement, Context, ImageSource, IntoElement,
-    ObjectFit, ParentElement as _, Radians, Styled as _, StyledImage as _, Transformation, Window,
+    div, img, px, AnyElement, Context, ImageSource, IntoElement, ObjectFit, ParentElement as _,
+    Styled as _, StyledImage as _, Window,
 };
 
-use crate::ui::icons::{
-    cookie_9_sided_svg, svg_icon, svg_icon_rotated, svg_shape, ICON_EXPAND_MORE, ICON_HELP,
-    ICON_QR_CODE, ICON_SETTINGS,
-};
+use crate::ui::icons::{svg_icon, svg_icon_rotated, ICON_EXPAND_MORE, ICON_HELP, ICON_QR_CODE, ICON_SETTINGS};
 use crate::ui::motion::{self, Enter};
 use crate::ui::pictures::{self, Picture};
-use crate::ui::theme::{hex, M3Palette};
+use crate::ui::theme::{hex, GtkPalette};
 use crate::ui::typography as ty;
 use crate::ui::widgets::{self, col, icon_button, loading_indicator, pressable, row, scroll_area};
 use crate::ui::{Message, ZaloApp};
@@ -80,23 +75,22 @@ fn gap(h: f32) -> gpui_kit::Div {
     div().h(px(h)).w_full().flex_none()
 }
 
-/// A full-width, 54px pill action at the bottom of the login screen (`Button` / `OutlinedButton`).
+/// A full-width Libadwaita action button at the bottom of the login view.
 fn big_action(
     id: &'static str,
     label: &'static str,
     filled: bool,
     message: Message,
     app: &ZaloApp,
-    p: &M3Palette,
+    p: &GtkPalette,
     cx: &Context<ZaloApp>,
 ) -> AnyElement {
-    let fg = if filled { p.on_primary } else { p.primary };
+    let fg = if filled { p.on_primary } else { p.on_surface };
     let mut b = pressable(id, fg)
-        .radius(27.0)
-        .pressed_radius(16.0)
+        .radius(6.0)
         .motion(app.motion())
         .w_full()
-        .h(px(54.0))
+        .h(px(40.0))
         .flex()
         .items_center()
         .justify_center()
@@ -105,53 +99,31 @@ fn big_action(
     if filled {
         b = b.surface(p.primary);
     } else {
-        b = b.border_1().border_color(p.outline);
+        b = b.surface(p.surface_container_low).border_1().border_color(p.outline_variant);
     }
     b.into_any_element()
 }
 
-/// The cookie hero: turns once per ~12s and breathes gently.
-fn hero(app: &ZaloApp, p: &M3Palette) -> AnyElement {
-    let shape = svg_shape(cookie_9_sided_svg(p.primary_container), 132.0, 132.0, p.primary_container);
-    let shape: AnyElement = if app.motion().reduced {
-        shape.into_any_element()
-    } else {
-        shape
-            .with_animation(
-                "login-hero",
-                Animation::new(Duration::from_secs(12)).repeat(),
-                |el, t| {
-                    let breathe = 1.0 + 0.035 * (t * std::f32::consts::TAU * 6.0).sin();
-                    el.with_transformation(
-                        Transformation::rotate(Radians(t * std::f32::consts::TAU))
-                            .with_scaling(size(breathe, breathe)),
-                    )
-                },
-            )
-            .into_any_element()
-    };
+/// Static Libadwaita `AdwStatusPage` hero icon frame.
+fn hero(_app: &ZaloApp, p: &GtkPalette) -> AnyElement {
     div()
-        .relative()
-        .size(px(132.0))
+        .size(px(96.0))
         .flex_none()
-        .child(shape)
-        .child(
-            div()
-                .absolute()
-                .inset_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(svg_icon(ICON_QR_CODE, 64.0, p.on_primary_container)),
-        )
+        .rounded(px(24.0))
+        .bg(p.primary_container)
+        .border_1()
+        .border_color(p.primary.alpha(0.22))
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(svg_icon(ICON_QR_CODE, 48.0, p.on_primary_container))
         .into_any_element()
 }
 
-/// Login, laid out like Android's `LoginScreen`: help and settings in the top bar, a centered hero (or QR),
-/// headline and explanation, and full-width actions at the bottom.
+/// Login view styled as a Libadwaita status page.
 pub fn view_login(
     app: &ZaloApp,
-    p: &M3Palette,
+    p: &GtkPalette,
     window: &mut Window,
     cx: &mut Context<ZaloApp>,
 ) -> AnyElement {
@@ -200,8 +172,10 @@ pub fn view_login(
             .size(px(260.0))
             .flex_none()
             .p(px(16.0))
-            .rounded(px(28.0))
+            .rounded(px(12.0))
             .bg(hex(0xFFFFFF))
+            .border_1()
+            .border_color(p.outline_variant)
             .child(picture);
         center = center
             .child(gap(8.0))
@@ -266,8 +240,8 @@ pub fn view_login(
         center = center.child(gap(20.0)).child(motion::enter(
             div()
                 .w_full()
-                .p(px(16.0))
-                .rounded(px(24.0))
+                .p(px(14.0))
+                .rounded(px(12.0))
                 .bg(p.error_container)
                 .child(ty::body_medium(err.to_string()).text_color(p.on_error_container)),
             format!("login-error-{:x}", url_key(err)),
@@ -287,13 +261,15 @@ pub fn view_login(
                 .child(div().flex_1().child(ty::body_medium(s).text_color(p.on_surface_variant)))
         };
         center = center.child(gap(20.0)).child(
-            div().w_full().opacity(t).relative().top(px((1.0 - t) * -10.0)).child(
+            div().w_full().opacity(t).relative().top(px((1.0 - t) * -8.0)).child(
                 col()
                     .w_full()
-                    .p(px(18.0))
+                    .p(px(16.0))
                     .gap(px(4.0))
-                    .rounded(px(24.0))
+                    .rounded(px(12.0))
                     .bg(p.surface_container_low)
+                    .border_1()
+                    .border_color(p.outline_variant)
                     .child(ty::title_medium("How to log in").text_color(p.on_surface))
                     .child(gap(4.0))
                     .child(step("1.", "Open Zalo on your phone."))

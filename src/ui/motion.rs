@@ -1,29 +1,8 @@
-//! Material 3 Expressive motion on GPUI.
+//! GTK4 / Libadwaita motion profile on GPUI.
 //!
-//! Android's M3 Expressive motion is spring-based. GPUI has real springs (`with_spring`, which keeps
-//! velocity when a target changes mid-flight), so motion here is driven by the same spring tokens
-//! Compose's `MotionScheme` uses:
-//!
-//! | token          | standard (ζ, k) | expressive (ζ, k) | use                                   |
-//! |----------------|-----------------|-------------------|---------------------------------------|
-//! | fast spatial   | 0.9, 1400       | 0.6, 800          | switches, small shape morphs, chips   |
-//! | spatial        | 0.9, 700        | 0.8, 380          | sheets, drawers, pages, bubbles       |
-//! | slow spatial   | 0.9, 300        | 0.8, 200          | large hero / full-screen moves        |
-//! | fast effects   | 1.0, 3800       | 1.0, 3800         | state layers, small fades             |
-//! | effects        | 1.0, 1600       | 1.0, 1600         | fades, color changes                  |
-//! | slow effects   | 1.0, 800        | 1.0, 800          | scrim, large fades                    |
-//!
-//! "Ultra expressive" (Settings → Appearance) switches spatial springs to the bouncier expressive
-//! scheme. "Reduced motion" sets GPUI's `reduce_motion`, which makes springs, animations and
-//! presences jump straight to their end state.
-//!
-//! Building blocks:
-//! - [`Motion`]: the current scheme, read from settings (`app.motion()`).
-//! - [`enter`]: a mount animation (fade + slide/rise) for content that just appeared.
-//! - [`presence`]: enter *and exit* progress for overlays that leave the tree (dialogs, sheets,
-//!   menus, snackbars, drawers). Keep rendering while `sample.should_render()`.
-//! - [`spring_value`] helpers via `AnimationExt::with_spring` for state-driven values (a switch thumb
-//!   position, a FAB's corner radius while pressed, a chevron's rotation).
+//! Uses restrained, critically damped transitions modeled after Libadwaita (`adw_ease_out_cubic`
+//! and short 150–250ms durations) without bouncy overshoot. "Reduced motion" sets GPUI's
+//! `reduce_motion`, snapping transitions immediately to their end state.
 
 use std::time::Duration;
 
@@ -32,67 +11,53 @@ use gpui_kit::{
     px, AnimationExt as _, App, ElementId, IntoElement, SpringAnimation, SpringConfig, Styled, Window,
 };
 
-/// A spring from Material's (damping ratio, stiffness) tokens, unit mass.
-pub fn m3_spring(damping_ratio: f32, stiffness: f32) -> SpringConfig {
-    SpringConfig::new(stiffness, 2.0 * damping_ratio * stiffness.sqrt(), 1.0)
+/// A critically damped spring configured from `(damping_ratio, stiffness)`.
+pub fn gtk_spring(damping_ratio: f32, stiffness: f32) -> SpringConfig {
+    let dr = damping_ratio.max(0.95);
+    SpringConfig::new(stiffness, 2.0 * dr * stiffness.sqrt(), 1.0)
 }
 
-/// The active motion scheme.
+/// The active GTK4 / Libadwaita motion scheme.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Motion {
-    /// Bouncier spatial springs (M3 Expressive scheme) instead of the standard scheme.
-    pub expressive: bool,
-    /// Reduced motion: GPUI finishes every animation at once (set app-wide by `ZaloApp`).
+    /// Reduced motion: GPUI finishes every animation immediately.
     pub reduced: bool,
 }
 
 impl Motion {
     pub fn fast_spatial(&self) -> SpringConfig {
-        if self.expressive {
-            m3_spring(0.6, 800.0)
-        } else {
-            m3_spring(0.9, 1400.0)
-        }
+        gtk_spring(1.0, 1800.0)
     }
 
     pub fn spatial(&self) -> SpringConfig {
-        if self.expressive {
-            m3_spring(0.8, 380.0)
-        } else {
-            m3_spring(0.9, 700.0)
-        }
+        gtk_spring(1.0, 1000.0)
     }
 
     pub fn slow_spatial(&self) -> SpringConfig {
-        if self.expressive {
-            m3_spring(0.8, 200.0)
-        } else {
-            m3_spring(0.9, 300.0)
-        }
+        gtk_spring(1.0, 520.0)
     }
 
     pub fn fast_effects(&self) -> SpringConfig {
-        m3_spring(1.0, 3800.0)
+        gtk_spring(1.0, 3200.0)
     }
 
     pub fn effects(&self) -> SpringConfig {
-        m3_spring(1.0, 1600.0)
+        gtk_spring(1.0, 1800.0)
     }
 
     pub fn slow_effects(&self) -> SpringConfig {
-        m3_spring(1.0, 800.0)
+        gtk_spring(1.0, 900.0)
     }
 }
 
 // ============================================================================
-// Easing curves (M3 duration-based tokens, for presences and repeating loops)
+// Easing curves (GTK4 / Libadwaita durations & cubic-bezier easing)
 // ============================================================================
 
 /// Cubic bezier easing `(x1, y1, x2, y2)`, like CSS `cubic-bezier()`.
 pub fn cubic_bezier(x1: f32, y1: f32, x2: f32, y2: f32) -> impl Fn(f32) -> f32 + Clone {
     move |t: f32| {
         let t = t.clamp(0.0, 1.0);
-        // Solve x(s) = t for s with Newton steps, then return y(s).
         let bez = |a: f32, b: f32, s: f32| {
             let inv = 1.0 - s;
             3.0 * inv * inv * s * a + 3.0 * inv * s * s * b + s * s * s
@@ -114,51 +79,47 @@ pub fn cubic_bezier(x1: f32, y1: f32, x2: f32, y2: f32) -> impl Fn(f32) -> f32 +
     }
 }
 
-/// M3 `emphasized` (decelerate-heavy) easing used for enter/exit of large surfaces.
+/// Adwaita ease-out cubic curve used for dialogs, popovers, and view transitions.
 pub fn emphasized() -> impl Fn(f32) -> f32 + Clone {
-    cubic_bezier(0.2, 0.0, 0.0, 1.0)
+    cubic_bezier(0.25, 0.46, 0.45, 0.94)
 }
 
-/// M3 `emphasizedDecelerate`: elements entering the screen.
+/// Adwaita decelerate curve for entering surfaces.
 pub fn emphasized_decelerate() -> impl Fn(f32) -> f32 + Clone {
-    cubic_bezier(0.05, 0.7, 0.1, 1.0)
+    cubic_bezier(0.0, 0.0, 0.2, 1.0)
 }
 
-/// M3 `standard` easing: small utility transitions.
+/// Standard GTK utility easing.
 pub fn standard() -> impl Fn(f32) -> f32 + Clone {
-    cubic_bezier(0.2, 0.0, 0.0, 1.0)
+    cubic_bezier(0.25, 0.1, 0.25, 1.0)
 }
 
-/// M3 duration tokens.
+/// GTK4 / Libadwaita duration tokens.
 pub mod duration {
     use std::time::Duration;
-    pub const SHORT2: Duration = Duration::from_millis(100);
-    pub const SHORT4: Duration = Duration::from_millis(200);
-    pub const MEDIUM2: Duration = Duration::from_millis(300);
-    pub const MEDIUM4: Duration = Duration::from_millis(400);
-    pub const LONG2: Duration = Duration::from_millis(500);
+    pub const SHORT2: Duration = Duration::from_millis(80);
+    pub const SHORT4: Duration = Duration::from_millis(150);
+    pub const MEDIUM2: Duration = Duration::from_millis(200);
+    pub const MEDIUM4: Duration = Duration::from_millis(250);
+    pub const LONG2: Duration = Duration::from_millis(320);
 }
 
 // ============================================================================
 // Mount animations
 // ============================================================================
 
-/// How content that just mounted moves in.
+/// How newly mounted content enters.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Enter {
     /// Fade in only.
     Fade,
-    /// Fade in while rising `dy` px into place (list items, messages, cards).
+    /// Subtle fade and rise `dy` px into place.
     Rise(f32),
-    /// Fade in while sliding horizontally from `dx` px (pages pushed from the side).
+    /// Subtle fade and horizontal slide from `dx` px (navigation push/pop).
     Slide(f32),
 }
 
-/// Plays `kind` once when `element` first mounts under `id`, on the spatial spring.
-///
-/// GPUI keeps the spring's state per element id while the element stays on screen, so re-renders
-/// don't restart it; an element that leaves and comes back animates in again. Use a stable,
-/// unique id (e.g. the message id) or the animation restarts whenever the id changes.
+/// Plays `kind` once when `element` first mounts under `id`.
 pub fn enter<E>(element: E, id: impl Into<ElementId>, kind: Enter, motion: Motion) -> impl IntoElement
 where
     E: IntoElement + Styled + 'static,
@@ -174,15 +135,14 @@ where
             let opacity = t.clamp(0.0, 1.0);
             match kind {
                 Enter::Fade => el.opacity(opacity),
-                Enter::Rise(dy) => el.opacity(opacity).relative().top(px((1.0 - t) * dy)),
-                Enter::Slide(dx) => el.opacity(opacity).relative().left(px((1.0 - t) * dx)),
+                Enter::Rise(dy) => el.opacity(opacity).relative().top(px((1.0 - t) * dy * 0.6)),
+                Enter::Slide(dx) => el.opacity(opacity).relative().left(px((1.0 - t) * dx * 0.6)),
             }
         },
     )
 }
 
-/// Animates a numeric style value toward `target` on `spring`, keeping velocity when `target`
-/// changes (a switch thumb's offset, a pressed button's corner radius, a drawer's width).
+/// Animates a numeric style value smoothly toward `target`.
 pub fn spring_value<E>(
     element: E,
     id: impl Into<ElementId>,
@@ -200,9 +160,7 @@ where
 // Enter / exit presence
 // ============================================================================
 
-/// Progress of something that enters and exits: `progress` runs 0→1 while entering and back to 0
-/// while exiting. Keep rendering the element while [`PresenceSample::should_render`] is true,
-/// even after the state that showed it was cleared, so it can animate out.
+/// Progress of an overlay or disclosure entering (0->1) and exiting (1->0).
 pub fn presence(
     id: impl Into<SharedId>,
     present: bool,
@@ -215,7 +173,7 @@ pub fn presence(
         .sample(window, cx)
 }
 
-/// Whether a presence sample is on its way out.
+/// Whether a presence sample is exiting.
 pub fn is_exiting(sample: &PresenceSample) -> bool {
     matches!(sample.phase, PresencePhase::Exiting)
 }

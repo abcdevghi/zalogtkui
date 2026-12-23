@@ -39,7 +39,7 @@ use crate::ui::icons::{
 use crate::ui::motion::{self, Motion};
 use crate::ui::runtime::InputOptions;
 use crate::ui::theme::{
-    elevation_shadow, grouped_bubble_radius, hex, sender_name_color, with_alpha, Color, M3Palette,
+    elevation_shadow, grouped_bubble_radius, hex, sender_name_color, with_alpha, Color, GtkPalette,
     Radius,
 };
 use crate::ui::thread_list::list_pane_width;
@@ -67,13 +67,13 @@ pub const COMPOSER_INPUT_ID: &str = "chat-composer-input";
 /// Maximum gap (10 seconds) between consecutive photo-only messages grouped into an album bubble.
 pub const ALBUM_GAP_MS: i64 = 10_000;
 
-/// Maximum number of photos grouped into a single M3E album grid bubble.
+/// Maximum number of photos grouped into a single album grid bubble.
 pub const ALBUM_MAX_PHOTOS: usize = 9;
 
-/// Material Symbols Outlined `keyboard_arrow_up` (previous / older match).
+/// Symbolic icon `keyboard_arrow_up` (previous / older match).
 const ICON_ARROW_UP: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="currentColor" d="M7.41 15.41 12 10.83l4.59 4.58L18 14l-6-6-6 6z"/></svg>"##;
 
-/// Material Symbols Outlined `keyboard_arrow_down` (next / newer match).
+/// Symbolic icon `keyboard_arrow_down` (next / newer match).
 const ICON_ARROW_DOWN: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="currentColor" d="M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6z"/></svg>"##;
 
 /// Width of the chat info drawer (`chat_info.rs`).
@@ -591,7 +591,7 @@ impl SearchCache {
 struct ChatEnv {
     thread: ThreadSummary,
     thread_key: String,
-    p: M3Palette,
+    p: GtkPalette,
     motion: Motion,
     now: i64,
     max_bubble: f32,
@@ -626,7 +626,7 @@ impl ChatEnv {
 }
 
 /// The empty center pane shown before any chat is picked (`NoChatSelected`).
-pub fn view_no_chat_selected(p: &M3Palette, cx: &Context<ZaloApp>) -> AnyElement {
+pub fn view_no_chat_selected(p: &GtkPalette, cx: &Context<ZaloApp>) -> AnyElement {
     use super::ContactsTab;
     let action = |id: &'static str, icon, label: &'static str, tab, kind| {
         super::widgets::button_with_icon(
@@ -660,7 +660,7 @@ pub fn view_no_chat_selected(p: &M3Palette, cx: &Context<ZaloApp>) -> AnyElement
 pub fn view_chat_pane(
     app: &ZaloApp,
     thread: &ThreadSummary,
-    p: &M3Palette,
+    p: &GtkPalette,
     narrow: bool,
     window: &mut Window,
     cx: &mut Context<ZaloApp>,
@@ -931,17 +931,40 @@ pub fn view_chat_pane(
     // ---- Bottom composer (shared component in `composer.rs`)
     let composer_el = composer::view_composer(app, thread, &p, window, cx);
 
+    let wallpaper_img = app
+        .settings
+        .per_chat_wallpapers
+        .get(&key)
+        .or(app.settings.wallpaper_path.as_ref())
+        .and_then(|path| app.local_image(path));
     let mut pane = div()
         .size_full()
         .relative()
-        .bg(p.chat.chat_bg)
-        .child(
-            col()
-                .size_full()
-                .child(top_section)
-                .child(div().flex_1().min_h(px(0.0)).w_full().child(timeline))
-                .child(composer_el),
+        .overflow_hidden()
+        .bg(p.chat.chat_bg);
+    if let Some(wp) = wallpaper_img {
+        let wp_alpha = (app.settings.appearance.window_opacity.clamp(0.40, 1.0) * 0.34).min(0.36);
+        pane = pane.child(
+            div()
+                .absolute()
+                .inset_0()
+                .overflow_hidden()
+                .opacity(wp_alpha)
+                .child(
+                    img(ImageSource::Render(wp))
+                        .size_full()
+                        .object_fit(ObjectFit::Cover),
+                ),
         );
+    }
+    let mut pane = pane.child(
+        col()
+            .size_full()
+            .relative()
+            .child(top_section)
+            .child(div().flex_1().min_h(px(0.0)).w_full().child(timeline))
+            .child(composer_el),
+    );
 
     // ---- Focused-message overlay (long-press / click action menu) with enter & exit presence
     let focused_msg: Option<ChatMessage> = if app.multi_select_mode {
@@ -997,7 +1020,7 @@ fn chat_top_bar(
     thread: &ThreadSummary,
     info: Option<&ThreadInfoState>,
     typing: Option<&str>,
-    p: &M3Palette,
+    p: &GtkPalette,
     motion: Motion,
     cx: &Context<ZaloApp>,
 ) -> AnyElement {
@@ -1039,7 +1062,8 @@ fn chat_top_bar(
         .on_click_msg(Message::ToggleChatInfo, cx)
         .child(avatar(
             &thread.name,
-            app.image(&thread.avatar),
+            app.avatar_image(&thread.avatar)
+                .or_else(|| (!is_group).then(|| app.user_avatar(&thread.id)).flatten()),
             &thread.key(),
             is_group,
             36.0,
@@ -1053,7 +1077,6 @@ fn chat_top_bar(
         .h(px(64.0))
         .px(px(4.0))
         .gap(px(4.0))
-        .bg(p.chat.chat_bg)
         .border_b_1()
         .border_color(p.outline_variant);
     if app.window_width < 700.0 {
@@ -1126,7 +1149,7 @@ fn chat_top_bar(
 /// `SelectionTopBar`: `surfaceContainerHigh`, close, "N selected", forward and delete.
 fn selection_top_bar(
     app: &ZaloApp,
-    p: &M3Palette,
+    p: &GtkPalette,
     motion: Motion,
     cx: &Context<ZaloApp>,
 ) -> AnyElement {
@@ -1179,7 +1202,7 @@ fn in_chat_search_bar(
     app: &ZaloApp,
     match_count: usize,
     active_cursor: usize,
-    p: &M3Palette,
+    p: &GtkPalette,
     motion: Motion,
     window: &mut Window,
     cx: &mut Context<ZaloApp>,
@@ -1292,7 +1315,7 @@ fn in_chat_search_bar(
 /// `PinnedMessageBanner`: pin in a `primaryContainer` circle and the newest note.
 fn pinned_banner(
     info: &ThreadInfoState,
-    p: &M3Palette,
+    p: &GtkPalette,
     motion: Motion,
     cx: &Context<ZaloApp>,
 ) -> AnyElement {
@@ -1359,12 +1382,14 @@ fn render_timeline_row(
     // Optional trailing typing row sits at `ix == env.display_items.len()`.
     if ix == env.display_items.len() {
         if let Some(who) = env.typing.as_deref() {
-            return div()
+            let el = div()
                 .w_full()
                 .px(px(8.0))
                 .pb(px(16.0))
-                .child(typing_bubble(app, env.thread.kind == "group", who, p))
+                .child(typing_bubble(app, env.thread.kind == "group", &env.thread_key, who, p))
                 .into_any_element();
+            app.schedule_wanted_pictures_if_needed(window, cx);
+            return el;
         }
         return div().into_any_element();
     }
@@ -1462,7 +1487,9 @@ fn render_timeline_row(
         }
     };
 
-    wrapper.child(row_el).into_any_element()
+    let out = wrapper.child(row_el).into_any_element();
+    app.schedule_wanted_pictures_if_needed(window, cx);
+    out
 }
 
 // ============================================================================
@@ -1493,7 +1520,7 @@ fn apply_bubble_card(
     bg: Color,
     radius: Radius,
     match_state: SearchMatchState<'_>,
-    p: &M3Palette,
+    p: &GtkPalette,
 ) -> Div {
     let el = with_radius(el.bg(bg), radius);
     match match_state {
@@ -1515,7 +1542,7 @@ fn highlighted_body_text(
     is_self: bool,
     mentions: &[Mention],
     match_state: SearchMatchState<'_>,
-    p: &M3Palette,
+    p: &GtkPalette,
 ) -> AnyElement {
     let search_ranges = match_state
         .query()
@@ -1528,7 +1555,7 @@ fn highlighted_body_text(
     let mut links = extract_http_urls(body);
 
     if search_ranges.is_empty() && mention_ranges.is_empty() && links.is_empty() {
-        return ty::body_large(soft_wrap_long_tokens(body, 22))
+        return ty::chat_body_large(soft_wrap_long_tokens(body, 22))
             .w_full()
             .min_w(px(0.0))
             .text_color(base_color)
@@ -1645,8 +1672,8 @@ fn highlighted_body_text(
         .w_full()
         .min_w(px(0.0))
         .font(ty::root_font())
-        .text_size(ty::text_px(15.5))
-        .line_height(ty::text_px(22.0))
+        .text_size(ty::chat_text_px(15.5))
+        .line_height(ty::chat_text_px(22.0))
         .text_color(base_color)
         .child(text)
         .into_any_element()
@@ -1660,7 +1687,7 @@ fn view_message_item(
     msg: &ChatMessage,
     first_of_run: bool,
     last_of_run: bool,
-    p: &M3Palette,
+    p: &GtkPalette,
     motion: Motion,
     max_bubble: f32,
     match_state: SearchMatchState<'_>,
@@ -1745,7 +1772,7 @@ fn view_message_item(
             if last_of_run {
                 slot = slot.child(avatar(
                     &msg.from_name,
-                    None,
+                    app.user_avatar(&msg.from_id),
                     &msg.from_id,
                     false,
                     28.0,
@@ -1814,7 +1841,7 @@ fn view_message_item(
         .into_any_element()
 }
 
-/// Multi-photo M3E Album Grid bubble for 2..=9 consecutive photo-only messages.
+/// Multi-photo Album Grid bubble for 2..=9 consecutive photo-only messages.
 #[allow(clippy::too_many_arguments)]
 fn view_album_item(
     app: &ZaloApp,
@@ -1823,7 +1850,7 @@ fn view_album_item(
     indices: &[usize],
     first_of_run: bool,
     last_of_run: bool,
-    p: &M3Palette,
+    p: &GtkPalette,
     motion: Motion,
     max_bubble: f32,
     match_state: SearchMatchState<'_>,
@@ -1985,7 +2012,7 @@ fn view_album_item(
             if last_of_run {
                 slot = slot.child(avatar(
                     &first_msg.from_name,
-                    None,
+                    app.user_avatar(&first_msg.from_id),
                     &first_msg.from_id,
                     false,
                     28.0,
@@ -2067,7 +2094,7 @@ fn quote_block(
     body: &str,
     on_outgoing: bool,
     content: Color,
-    p: &M3Palette,
+    p: &GtkPalette,
 ) -> Div {
     let bar = if on_outgoing {
         p.chat.on_outgoing
@@ -2119,7 +2146,7 @@ fn quote_block(
                         .truncate(),
                 )
                 .child(
-                    ty::body_medium(soft_wrap_long_tokens(&quoted, 22))
+                    ty::chat_body_medium(soft_wrap_long_tokens(&quoted, 22))
                         .w_full()
                         .min_w(px(0.0))
                         .text_color(content),
@@ -2135,7 +2162,7 @@ fn bubble(
     msg: &ChatMessage,
     first_of_run: bool,
     last_of_run: bool,
-    p: &M3Palette,
+    p: &GtkPalette,
     motion: Motion,
     max_bubble: f32,
     match_state: SearchMatchState<'_>,
@@ -2186,7 +2213,7 @@ fn bubble(
                 .items_end()
                 .gap(px(8.0))
                 .child(
-                    ty::body_large("Hidden message · click to show")
+                    ty::chat_body_large("Hidden message · click to show")
                         .italic()
                         .text_color(meta),
                 )
@@ -2409,7 +2436,7 @@ fn bubble(
                 .child(div().w_full().flex().justify_end().pt(px(2.0)).child(footer));
         } else {
             inner = inner.child(text_with_footer(
-                ty::body_large("Message recalled")
+                ty::chat_body_large("Message recalled")
                     .italic()
                     .text_color(meta)
                     .into_any_element(),
@@ -2452,7 +2479,7 @@ fn bubble(
                             .child(svg_icon(ICON_TRANSLATE, 12.0, meta))
                             .child(ty::label_small("Translated").text_color(meta)),
                     )
-                    .child(ty::body_medium(translated.clone()).text_color(content)),
+                    .child(ty::chat_body_medium(translated.clone()).text_color(content)),
             );
         }
 
@@ -2505,7 +2532,7 @@ fn bubble(
 fn otp_chip(
     msg_id: &str,
     code: String,
-    p: &M3Palette,
+    p: &GtkPalette,
     motion: Motion,
     cx: &Context<ZaloApp>,
 ) -> Div {
@@ -2539,7 +2566,7 @@ fn otp_chip(
 fn group_invite_chip(
     msg_id: &str,
     invite_link: String,
-    p: &M3Palette,
+    p: &GtkPalette,
     motion: Motion,
     cx: &Context<ZaloApp>,
 ) -> Div {
@@ -2572,7 +2599,7 @@ fn group_invite_chip(
 fn reactions_row(
     thread: &ThreadSummary,
     msg: &ChatMessage,
-    p: &M3Palette,
+    p: &GtkPalette,
     motion: Motion,
     cx: &Context<ZaloApp>,
 ) -> Div {
@@ -2617,7 +2644,13 @@ fn reactions_row(
 }
 
 /// `TypingBubble`: three smoothly pulsing dots in an incoming bubble.
-fn typing_bubble(app: &ZaloApp, is_group: bool, who: &str, p: &M3Palette) -> Div {
+fn typing_bubble(
+    app: &ZaloApp,
+    is_group: bool,
+    thread_key: &str,
+    who: &str,
+    p: &GtkPalette,
+) -> Div {
     let dot_color = p.chat.on_incoming;
     let dots = row().gap(px(5.0)).children((0..3usize).map(move |i| {
         div()
@@ -2649,7 +2682,7 @@ fn typing_bubble(app: &ZaloApp, is_group: bool, who: &str, p: &M3Palette) -> Div
         r = r.child(
             div().w(px(36.0)).flex_none().child(avatar(
                 who,
-                None,
+                app.sender_avatar_by_name(thread_key, who),
                 who,
                 false,
                 28.0,
@@ -2670,7 +2703,7 @@ fn focused_message_overlay(
     app: &ZaloApp,
     thread: &ThreadSummary,
     msg: &ChatMessage,
-    p: &M3Palette,
+    p: &GtkPalette,
     motion: Motion,
     max_bubble: f32,
     progress: f32,
@@ -3010,7 +3043,7 @@ fn toolbar_item(
     label: &'static str,
     destructive: bool,
     msg: Message,
-    p: &M3Palette,
+    p: &GtkPalette,
     motion: Motion,
     cx: &Context<ZaloApp>,
 ) -> AnyElement {
@@ -3056,7 +3089,7 @@ fn view_attachment(
     att: &Attachment,
     msg: &ChatMessage,
     fg: Color,
-    p: &M3Palette,
+    p: &GtkPalette,
     motion: Motion,
     window: &mut Window,
     cx: &mut Context<ZaloApp>,
@@ -3260,12 +3293,14 @@ fn view_attachment(
         "file" => {
             let name = att.title.as_deref().unwrap_or("Attachment");
             let size = att.size.map(format_bytes).unwrap_or_default();
-            let ext = att
-                .file_ext
-                .clone()
-                .unwrap_or_default()
-                .to_ascii_uppercase();
+            let file_ext = att.file_ext.as_deref().unwrap_or("").trim().trim_start_matches('.');
+            let ext = file_ext.to_ascii_uppercase();
             let href = att.href.clone().unwrap_or_default();
+            let mut suggested_name = name.to_string();
+            if !file_ext.is_empty() && std::path::Path::new(name).extension().is_none() {
+                suggested_name.push('.');
+                suggested_name.push_str(file_ext);
+            }
             let badge = div()
                 .size(px(40.0))
                 .flex_none()
@@ -3308,11 +3343,7 @@ fn view_attachment(
                         .px(px(12.0))
                         .py(px(10.0))
                         .on_click_msg(
-                            Message::OpenAttachment {
-                                url: href,
-                                name: name.to_string(),
-                                ext: att.file_ext.clone(),
-                            },
+                            Message::OpenDownloadedFile { url: href, suggested_name },
                             cx,
                         )
                         .child(card_inner),
@@ -3370,11 +3401,16 @@ fn view_attachment(
             let name = att.title.as_deref().unwrap_or("Contact card");
             let uid = att.user_id.clone().unwrap_or_default();
             let phone = att.phone.as_deref().unwrap_or("");
+            let contact_avatar = att
+                .remote_avatar()
+                .or_else(|| att.remote_thumb())
+                .and_then(|u| app.avatar_image(u))
+                .or_else(|| app.user_avatar(&uid));
             let mut card = row()
                 .gap(px(10.0))
                 .child(avatar(
                     name,
-                    None,
+                    contact_avatar,
                     &format!("user:{uid}"),
                     false,
                     40.0,
@@ -3580,7 +3616,7 @@ fn view_poll_card(
     app: &ZaloApp,
     poll: &PollDetail,
     fg: Color,
-    p: &M3Palette,
+    p: &GtkPalette,
     motion: Motion,
     window: &mut Window,
     cx: &mut Context<ZaloApp>,

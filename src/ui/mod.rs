@@ -1,10 +1,10 @@
-//! Root of the native GPUI Material 3 Expressive app: `ZaloApp` (state), `Message`, boot,
+//! Root of the native GPUI GTK4 / Libadwaita app: `ZaloApp` (state), `Message`, boot,
 //! dispatch, and the root view that composes the screens and their transitions.
 //!
 //! Architecture: an Elm-style controller (`update.rs`: message in, state changed, [`Task`] out)
 //! drives GPUI views. Screens are plain functions of `&ZaloApp` that build GPUI elements and wire
 //! clicks to messages with [`ZaloApp::on_click`]. Text fields are controlled through
-//! [`runtime::Inputs`]. Motion follows M3 Expressive springs (`motion.rs`).
+//! [`runtime::Inputs`]. Motion follows critically damped GTK / Libadwaita curves (`motion.rs`).
 
 pub mod call_overlay;
 pub mod chat;
@@ -33,24 +33,40 @@ use gpui_kit::{
     div, px, size, AnyElement, AnyWindowHandle, App, AppContext as _, Bounds, ClickEvent, Context,
     Entity, ExternalPaths, Global, InteractiveElement as _, IntoElement, KeyDownEvent, ListAlignment,
     ListState, ModifiersChangedEvent, MouseMoveEvent, ParentElement as _, Render, SharedString,
-    Styled as _, Subscription, TitlebarOptions, Window, WindowAppearance, WindowBounds,
-    WindowOptions,
+    Styled as _, Subscription, TitlebarOptions, Window, WindowAppearance,
+    WindowBackgroundAppearance, WindowBounds, WindowOptions,
 };
 
 use crate::backend::relay::RelayStatusDto;
 use crate::backend::tray::{spawn_system_tray, TrayHandle};
 pub use crate::backend::windows_hello::{HelloAvailability, HelloOutcome};
+use crate::backend::x11_opacity::{opacity_to_cardinal, X11OpacityController, X11OpacityInfo};
 use crate::backend::{BackendEvent, DesktopBackend, StorageBreakdown};
 use crate::models::{
     ActiveCall, BoardNoteItem, ChatAccent, ChatLabel, ChatMessage, CorePrefs, DesktopSettings,
     FoundUser, FriendRequest, GroupLinkInfo, GroupMember, HistorySyncStatus, MessageSearchHit,
     Person, PollDetail, ReminderItem, ScheduledMessageItem, SessionStatus, StickerInfo, ThemeMode,
-    ThreadRef, ThreadSummary,
+    ThreadRef, ThreadSummary, WindowOpacityMode,
 };
 use crate::utils::now_ms;
 use motion::{Enter, Motion};
 pub use runtime::{Effect, InputOptions, Inputs, Modifiers, Task};
-use theme::{hex, M3Palette};
+use theme::{hex, GtkPalette};
+
+/// Whether compositor opacity is active on the host OS (borrowed from Sonora).
+pub const COMPOSITOR_OPACITY: bool = cfg!(any(target_os = "linux", target_os = "freebsd"));
+const SYSTEM_FILLS: bool = cfg!(target_os = "windows");
+
+/// Resolves window background appearance matching Sonora's exact compositor backdrop logic.
+pub fn backdrop(blur_window: bool, transparent: bool) -> WindowBackgroundAppearance {
+    match blur_window && (transparent || COMPOSITOR_OPACITY) {
+        true => WindowBackgroundAppearance::Blurred,
+        false => match SYSTEM_FILLS && !transparent {
+            true => WindowBackgroundAppearance::Opaque,
+            false => WindowBackgroundAppearance::Transparent,
+        },
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ThreadFilter {
@@ -488,9 +504,8 @@ pub enum Message {
     LightboxStep(isize),
     LightboxZoom(f32),
     SaveMediaToDisk { url: String, suggested_name: String },
-    /// Save an attachment to Downloads (once) and open it in its default app.
-    OpenAttachment { url: String, name: String, ext: Option<String> },
-    AttachmentOpened { url: String, result: Result<String, String> },
+    OpenDownloadedFile { url: String, suggested_name: String },
+    OpenDownloadedFileFinished(Result<(), String>),
     OpenHistorySyncModal,
     HistorySyncLoaded(Result<HistorySyncStatus, String>),
     StartHistorySync,
@@ -527,15 +542,16 @@ pub enum Message {
     // Settings
     OpenSettings(bool),
     SelectSettingsPage(SettingsPage),
-    TapAppearancePreview,
     SetAccent(ChatAccent),
     SetDynamicColor(bool),
     SetThemeMode(ThemeMode),
     SetTintedBackground(bool),
-    SetAmoledBlack(bool),
+    SetChatFontScale(f32),
+    SetWindowOpacity(f32),
+    SetWindowOpacityMode(WindowOpacityMode),
+    SetWindowBlur(bool),
     SetReducedMotion(bool),
     SetSoftwareRendering(bool),
-    SetUltraExpressive(bool),
     SetNotificationsEnabled(bool),
     SetHideNotifPreviews(bool),
     SetHideOfficialAccounts(bool),
@@ -649,6 +665,8 @@ pub enum Message {
     CoreRestarted(Result<bool, String>),
     ResyncAfterLag,
     SystemAccentLoaded(Option<String>),
+    SystemGtkLoaded(crate::backend::gtk_settings::SystemGtkSettings),
+    ReloadSystemGtk,
     AudioDevicesLoaded {
         inputs: Vec<String>,
         outputs: Vec<String>,
@@ -694,6 +712,12 @@ pub struct ZaloApp {
     pub core_error: Option<String>,
     pub system_dark: bool,
     pub system_accent_hex: Option<String>,
+    pub system_gtk: crate::backend::gtk_settings::SystemGtkSettings,
+    pub x11_opacity_info: X11OpacityInfo,
+    x11_opacity_ctrl: Option<X11OpacityController>,
+    last_window_appearance: Option<WindowBackgroundAppearance>,
+    last_x11_opacity_cardinal: Option<Option<u32>>,
+    last_x11_blur: Option<bool>,
     pub window_width: f32,
     pub window_height: f32,
     /// The open window, or `None` while closed to the tray.
@@ -720,7 +744,7 @@ pub struct ZaloApp {
 
     pub settings_open: bool,
     pub settings_page: SettingsPage,
-    pub preview_tap_count: u8,
+
     pub pin_setup_input: String,
     pub new_quick_reply_shortcut: String,
     pub new_quick_reply_text: String,
@@ -823,8 +847,6 @@ pub struct ZaloApp {
     /// Downloaded pictures by URL, decoded and kept under a memory budget (see `pictures.rs`).
     pub pictures: pictures::PictureStore,
     pub image_inflight: HashSet<String>,
-    /// Attachment links being downloaded to open, so a double click downloads once.
-    pub attachments_opening: HashSet<String>,
     /// Pictures whose last download or decode failed (shown as an error, not a spinner).
     pub image_failed: HashSet<String>,
     pub lightbox_gallery: Vec<(String, String)>,
@@ -879,7 +901,7 @@ pub struct ZaloApp {
     pub last_toast: Option<String>,
     pub last_open_thread: Option<ThreadSummary>,
     last_title: String,
-    last_theme_palette: Option<M3Palette>,
+    last_theme_palette: Option<GtkPalette>,
     window_subscriptions: Vec<Subscription>,
     _loops: Vec<gpui_kit::Task<()>>,
 }
@@ -1002,6 +1024,12 @@ impl ZaloApp {
             core_error: None,
             system_dark: false,
             system_accent_hex,
+            system_gtk: Default::default(),
+            x11_opacity_info: Default::default(),
+            x11_opacity_ctrl: None,
+            last_window_appearance: None,
+            last_x11_opacity_cardinal: None,
+            last_x11_blur: None,
             window_width: 1180.0,
             window_height: 760.0,
             window: None,
@@ -1018,7 +1046,7 @@ impl ZaloApp {
             hwnd: None,
             settings_open: false,
             settings_page: SettingsPage::Top,
-            preview_tap_count: 0,
+
             pin_setup_input: String::new(),
             new_quick_reply_shortcut: String::new(),
             new_quick_reply_text: String::new(),
@@ -1111,7 +1139,6 @@ impl ZaloApp {
             storage_breakdown: StorageBreakdown::default(),
             pictures: pictures::PictureStore::default(),
             image_inflight: HashSet::new(),
-            attachments_opening: HashSet::new(),
             image_failed: HashSet::new(),
             lightbox_gallery: Vec::new(),
             lightbox_index: 0,
@@ -1228,15 +1255,14 @@ impl ZaloApp {
             }
         }));
 
-        let accent_backend = self.backend.clone();
+        let gtk_backend = self.backend.clone();
         let accent_task = Task::perform(
             async move {
-                tokio::task::spawn_blocking(move || accent_backend.system_accent_hex())
+                tokio::task::spawn_blocking(move || gtk_backend.system_gtk_settings())
                     .await
-                    .ok()
-                    .flatten()
+                    .unwrap_or_default()
             },
-            Message::SystemAccentLoaded,
+            Message::SystemGtkLoaded,
         );
         let audio_backend = self.backend.clone();
         let audio_devices_task = Task::perform(
@@ -1369,87 +1395,331 @@ impl ZaloApp {
         }
     }
 
-    /// The current motion scheme (Settings → Appearance: Ultra expressive, Reduced motion).
+    /// The current motion scheme (Settings -> Appearance: Reduced motion or GTK `gtk-enable-animations=0`).
     pub fn motion(&self) -> Motion {
         Motion {
-            expressive: self.settings.appearance.ultra_expressive,
-            reduced: self.settings.reduced_motion,
+            reduced: self.settings.reduced_motion
+                || self.system_gtk.enable_animations == Some(false),
         }
     }
 
     /// A downloaded picture ready for `img(ImageSource::Render(..))`, if it's in memory. A picture
     /// dropped to save memory returns `None` and is fetched again after this frame.
     pub fn image(&self, url: &str) -> Option<pictures::Picture> {
-        self.pictures.get(url)
+        let normalized = crate::backend::media_cache::normalize_media_url(url);
+        self.pictures.get(normalized.as_ref())
+    }
+
+    /// Like [`Self::image`], for profile avatars: if the URL is valid and hasn't been fetched
+    /// (and isn't currently inflight or failed), queues an on-demand fetch after this frame.
+    pub fn avatar_image(&self, url: &str) -> Option<pictures::Picture> {
+        let normalized = crate::backend::media_cache::normalize_media_url(url);
+        let key = normalized.as_ref();
+        if key.is_empty() || !(key.starts_with("http://") || key.starts_with("https://")) {
+            return None;
+        }
+        if let Some(pic) = self.pictures.get(key) {
+            return Some(pic);
+        }
+        if !self.hidden_to_tray
+            && !self.image_inflight.contains(key)
+            && !self.image_failed.contains(key)
+        {
+            self.pictures.request_missing(key);
+        }
+        None
+    }
+
+    /// Loads and decodes a local image file (e.g. a chat wallpaper) on demand.
+    pub fn local_image(&self, path: &str) -> Option<pictures::Picture> {
+        let trimmed = path.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        if let Some(pic) = self.pictures.get(trimmed) {
+            return Some(pic);
+        }
+        if !self.hidden_to_tray
+            && !self.image_inflight.contains(trimmed)
+            && !self.image_failed.contains(trimmed)
+            && std::path::Path::new(trimmed).is_file()
+        {
+            self.pictures.request_missing(trimmed);
+        }
+        None
+    }
+
+    /// Resolves the best-known avatar URL for a Zalo user ID across account, friends, DMs,
+    /// loaded group member lists, friend requests, and phone search results.
+    pub fn user_avatar_url(&self, user_id: &str) -> Option<&str> {
+        if user_id.is_empty() {
+            return None;
+        }
+        if self.status.own_id.as_deref() == Some(user_id) {
+            if let Some(url) = self.status.own_avatar.as_deref().filter(|u| !u.trim().is_empty()) {
+                return Some(url);
+            }
+        }
+        if let Some(url) = self
+            .friends
+            .iter()
+            .find(|f| f.id == user_id && !f.avatar.trim().is_empty())
+            .map(|f| f.avatar.as_str())
+        {
+            return Some(url);
+        }
+        if let Some(url) = self
+            .threads
+            .iter()
+            .find(|t| t.kind == "user" && t.id == user_id && !t.avatar.trim().is_empty())
+            .map(|t| t.avatar.as_str())
+        {
+            return Some(url);
+        }
+        if let Some(url) = self
+            .thread_info
+            .values()
+            .flat_map(|info| info.members.iter())
+            .find(|m| m.id == user_id && !m.avatar.trim().is_empty())
+            .map(|m| m.avatar.as_str())
+        {
+            return Some(url);
+        }
+        if let Some(url) = self
+            .friend_requests
+            .iter()
+            .chain(self.sent_requests.iter())
+            .find(|r| r.id == user_id && !r.avatar.trim().is_empty())
+            .map(|r| r.avatar.as_str())
+        {
+            return Some(url);
+        }
+        self.found_user
+            .as_ref()
+            .filter(|u| u.id == user_id && !u.avatar.trim().is_empty())
+            .map(|u| u.avatar.as_str())
+    }
+
+    /// Resolved & queued avatar [`pictures::Picture`] for a Zalo user ID.
+    pub fn user_avatar(&self, user_id: &str) -> Option<pictures::Picture> {
+        self.user_avatar_url(user_id).and_then(|u| self.avatar_image(u))
+    }
+
+    /// Resolves a sender's avatar by display name within a thread (used for group typing bubbles).
+    pub fn sender_avatar_by_name(&self, thread_key: &str, sender_name: &str) -> Option<pictures::Picture> {
+        if sender_name.trim().is_empty() {
+            return None;
+        }
+        if let Some(info) = self.thread_info.get(thread_key) {
+            if let Some(m) = info.members.iter().find(|m| m.name == sender_name) {
+                if !m.avatar.trim().is_empty() {
+                    return self.avatar_image(&m.avatar);
+                }
+                return self.user_avatar(&m.id);
+            }
+        }
+        if let Some(msgs) = self.messages_by_thread.get(thread_key) {
+            if let Some(m) = msgs
+                .iter()
+                .rev()
+                .find(|m| !m.is_self && m.from_name == sender_name && !m.from_id.is_empty())
+            {
+                return self.user_avatar(&m.from_id);
+            }
+        }
+        if let Some(f) = self
+            .friends
+            .iter()
+            .find(|f| f.name == sender_name && !f.avatar.trim().is_empty())
+        {
+            return self.avatar_image(&f.avatar);
+        }
+        None
     }
 
     /// Whether the picture was downloaded, even if it's been dropped from memory since. Use this,
     /// not `image()`, to choose a layout, so the layout doesn't change while it comes back.
     pub fn has_image(&self, url: &str) -> bool {
-        self.pictures.known(url)
+        let normalized = crate::backend::media_cache::normalize_media_url(url);
+        self.pictures.known(normalized.as_ref())
     }
 
     /// Width and height of a downloaded picture's source.
     pub fn image_size(&self, url: &str) -> Option<(u32, u32)> {
-        self.pictures.source_size(url)
+        let normalized = crate::backend::media_cache::normalize_media_url(url);
+        self.pictures.source_size(normalized.as_ref())
     }
 
-    /// Fetches the dropped pictures that drawing asked for (from the disk cache, normally).
+    /// Schedules a next-frame fetch for any dropped or on-demand pictures requested while drawing.
+    pub(crate) fn schedule_wanted_pictures_if_needed(
+        &self,
+        window: &mut Window,
+        cx: &Context<Self>,
+    ) {
+        if (self.pictures.has_dropped() || self.pictures.has_wanted())
+            && self.pictures.mark_wanted_scheduled()
+        {
+            let this = cx.weak_entity();
+            window.on_next_frame(move |_, cx| {
+                let _ = this.update(cx, |app, cx| app.fetch_wanted_pictures(cx));
+            });
+        }
+    }
+
+    /// Fetches the dropped or on-demand pictures that drawing asked for.
     fn fetch_wanted_pictures(&mut self, cx: &mut Context<Self>) {
         for url in self.pictures.take_wanted() {
-            let side = self.pictures.dropped_max_side(&url).unwrap_or(pictures::MAX_SIDE);
+            let side = self.pictures.dropped_max_side(&url).unwrap_or_else(|| {
+                if !(url.starts_with("http://") || url.starts_with("https://")) {
+                    pictures::VIEWER_MAX_SIDE
+                } else {
+                    pictures::MAX_SIDE
+                }
+            });
             if let Some(task) = self.queue_picture_fetch(&url, side) {
                 self.run_task(task, cx);
             }
         }
     }
 
+    /// Computes how the current `window_opacity` should be applied:
+    /// returns `(gpui_background_opacity, x11_compositor_cardinal, want_gpui_transparent_surface)`.
+    ///
+    /// On X11, if the user picks `WholeWindow` or the window doesn't have a 32-bit ARGB visual,
+    /// GPUI's background palette stays at `1.0` opacity and `_NET_WM_WINDOW_OPACITY` handles
+    /// translucency through the X11 compositor. In `BackgroundOnly` mode, the window surface is
+    /// set to transparent while Sonora's veiling cuts the background layers.
+    pub fn effective_opacity_routing(&self) -> (f32, Option<u32>, bool) {
+        let opacity = self.settings.appearance.window_opacity.clamp(0.40, 1.0);
+        if opacity >= 0.999 {
+            return (1.0, None, false);
+        }
+        if self.x11_opacity_info.is_x11 {
+            if self.settings.appearance.window_opacity_mode == WindowOpacityMode::WholeWindow
+                || (!self.x11_opacity_info.argb_visual && self.x11_opacity_info.depth != 0)
+            {
+                return (1.0, opacity_to_cardinal(opacity), false);
+            }
+            return (opacity, None, true);
+        }
+        (opacity, None, true)
+    }
+
+    /// Probes X11 window capabilities once per native window ID and synchronizes GPUI's
+    /// `set_background_appearance` + EWMH `_NET_WM_WINDOW_OPACITY`.
+    fn sync_window_transparency(&mut self, window: &Window) {
+        let x11_id = native_x11_window_id(window);
+        if let Some(id) = x11_id {
+            if self.x11_opacity_info.window_id != id {
+                if self.x11_opacity_ctrl.is_none() {
+                    self.x11_opacity_ctrl = X11OpacityController::connect();
+                }
+                if let Some(ref ctrl) = self.x11_opacity_ctrl {
+                    self.x11_opacity_info = ctrl.probe(id);
+                    tracing::debug!(
+                        window_id = id,
+                        depth = self.x11_opacity_info.depth,
+                        argb = self.x11_opacity_info.argb_visual,
+                        compositor = self.x11_opacity_info.compositor_active,
+                        "Probed X11 window transparency support"
+                    );
+                } else {
+                    self.x11_opacity_info = X11OpacityInfo {
+                        is_x11: true,
+                        window_id: id,
+                        depth: 0,
+                        argb_visual: false,
+                        compositor_active: false,
+                    };
+                }
+                self.last_window_appearance = None;
+                self.last_x11_opacity_cardinal = None;
+                self.last_x11_blur = None;
+            }
+        } else if self.x11_opacity_info.is_x11 {
+            self.x11_opacity_info = Default::default();
+            self.last_window_appearance = None;
+            self.last_x11_opacity_cardinal = None;
+            self.last_x11_blur = None;
+        }
+
+        let (_, x11_cardinal, want_transparent) = self.effective_opacity_routing();
+        let want_blur = self.settings.appearance.window_blur;
+        let expected_appearance = backdrop(want_blur, want_transparent);
+        if self.last_window_appearance != Some(expected_appearance) {
+            self.last_window_appearance = Some(expected_appearance);
+            window.set_background_appearance(expected_appearance);
+        }
+        if let Some(id) = x11_id {
+            if self.last_x11_opacity_cardinal != Some(x11_cardinal) {
+                self.last_x11_opacity_cardinal = Some(x11_cardinal);
+                if let Some(ref ctrl) = self.x11_opacity_ctrl {
+                    ctrl.set_opacity(id, x11_cardinal);
+                }
+            }
+            if self.last_x11_blur != Some(want_blur) {
+                self.last_x11_blur = Some(want_blur);
+                if let Some(ref ctrl) = self.x11_opacity_ctrl {
+                    ctrl.set_blur_behind(id, want_blur);
+                }
+            }
+        }
+    }
+
     /// The palette for the open chat, with its per-chat accent applied.
-    pub fn chat_palette(&self, base: &M3Palette, thread_key: &str) -> M3Palette {
+    pub fn chat_palette(&self, base: &GtkPalette, thread_key: &str) -> GtkPalette {
+        let (bg_opacity, _, _) = self.effective_opacity_routing();
         match self.settings.chat_accents.get(thread_key).copied() {
-            Some(acc) => base.with_chat_accent(
-                &self.settings.appearance,
-                self.system_dark,
-                self.system_accent_hex.as_deref(),
-                Some(acc),
-            ),
+            Some(acc) => base
+                .with_chat_accent(
+                    &self.settings.appearance,
+                    self.system_dark,
+                    self.system_accent_hex.as_deref(),
+                    Some(acc),
+                )
+                .apply_system_gtk(&self.system_gtk, &self.settings.appearance, Some(acc))
+                .with_window_opacity(bg_opacity),
             None => *base,
         }
     }
 
-    /// Points gpui-component's theme (used inside text fields, scrollbars, popovers) at the M3
-    /// palette and Roboto.
-    fn sync_component_theme(&mut self, p: &M3Palette, cx: &mut App) {
+    /// Points gpui-component's theme (used inside text fields, scrollbars, popovers) at the
+    /// live system GTK palette and font.
+    fn sync_component_theme(&mut self, p: &GtkPalette, cx: &mut App) {
         if self.last_theme_palette.as_ref() == Some(p) {
             return;
         }
         self.last_theme_palette = Some(*p);
-        let theme = gpui_kit::component::Theme::global_mut(cx);
-        theme.font_family = typography::ROBOTO.into();
-        theme.font_size = px(15.0);
-        theme.focus_ring = false;
-        theme.shadow = false;
-        let c = &mut theme.colors;
-        c.foreground = p.on_surface.into();
-        c.background = p.surface.into();
-        c.muted = p.surface_container_high.into();
-        c.muted_foreground = p.on_surface_variant.into();
-        c.caret = p.primary.into();
-        c.selection = p.primary.alpha(0.28).into();
-        c.border = p.outline_variant.into();
-        c.input = p.outline.into();
-        c.ring = p.primary.into();
-        c.primary = p.primary.into();
-        c.primary_foreground = p.on_primary.into();
-        c.popover = p.surface_container.into();
-        c.popover_foreground = p.on_surface.into();
-        c.accent = p.secondary_container.into();
-        c.accent_foreground = p.on_secondary_container.into();
-        c.scrollbar = theme::Color::TRANSPARENT.into();
-        c.scrollbar_thumb = p.on_surface_variant.alpha(0.35).into();
-        c.scrollbar_thumb_hover = p.on_surface_variant.alpha(0.55).into();
-        c.link = p.primary.into();
-        c.overlay = theme::SCRIM.into();
+        gpui_kit::component::Theme::update(cx, |theme| {
+            theme.font_family = typography::ui_font();
+            theme.font_size = px(typography::base_font_size());
+            theme.focus_ring = false;
+            theme.shadow = false;
+            let c = &mut theme.colors;
+            c.foreground = p.on_surface.into();
+            // Keep `gpui_kit::Root` and `WindowState` canvas transparent so `ZaloApp` paints
+            // directly over the desktop surface without stacking an opaque white/gray sheet underneath.
+            c.background = theme::Color::TRANSPARENT.into();
+            theme.tokens.background = theme::Color::TRANSPARENT.to_hsla().into();
+            c.muted = p.surface_container_high.into();
+            c.muted_foreground = p.on_surface_variant.into();
+            c.caret = p.primary.into();
+            c.selection = p.primary.alpha(0.28).into();
+            c.border = p.outline_variant.into();
+            c.input = p.outline.into();
+            c.ring = p.primary.into();
+            c.primary = p.primary.into();
+            c.primary_foreground = p.on_primary.into();
+            c.popover = p.surface_container.into();
+            c.popover_foreground = p.on_surface.into();
+            c.accent = p.secondary_container.into();
+            c.accent_foreground = p.on_secondary_container.into();
+            c.scrollbar = theme::Color::TRANSPARENT.into();
+            c.scrollbar_thumb = p.on_surface_variant.alpha(0.35).into();
+            c.scrollbar_thumb_hover = p.on_surface_variant.alpha(0.55).into();
+            c.link = p.primary.into();
+            c.overlay = theme::SCRIM.into();
+        });
     }
 }
 
@@ -1459,6 +1729,16 @@ fn native_window_handle(window: &Window) -> Option<isize> {
     // `Window::window_handle` is also an inherent GPUI method: call the trait's.
     match HasWindowHandle::window_handle(window).ok()?.as_raw() {
         RawWindowHandle::Win32(handle) => Some(handle.hwnd.get()),
+        _ => None,
+    }
+}
+
+/// The window's X11 window ID when running on X11 (`None` on Wayland, Windows, or macOS).
+fn native_x11_window_id(window: &Window) -> Option<u32> {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    match HasWindowHandle::window_handle(window).ok()?.as_raw() {
+        RawWindowHandle::Xcb(handle) => Some(handle.window.get()),
+        RawWindowHandle::Xlib(handle) => u32::try_from(handle.window).ok().filter(|&id| id != 0),
         _ => None,
     }
 }
@@ -1479,13 +1759,21 @@ fn apply_motion_preference(reduced: bool, cx: &mut App) {
 pub fn open_main_window(app: Entity<ZaloApp>, cx: &mut App) {
     let (w, h) = demo::window_size().unwrap_or((1180.0, 760.0));
     let bounds = Bounds::centered(None, size(px(w), px(h)), cx);
+    let (initial_blur, initial_transparent) = {
+        let a = app.read(cx);
+        (a.settings.appearance.window_blur, a.settings.appearance.window_opacity < 0.999)
+    };
+    let initial_bg = backdrop(initial_blur, initial_transparent);
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         window_min_size: Some(size(px(420.0), px(520.0))),
         titlebar: Some(TitlebarOptions {
             title: Some("Zalỏ".into()),
+            appears_transparent: true,
             ..Default::default()
         }),
+        // Allows background-only translucency matching Sonora's exact window background appearance.
+        window_background: initial_bg,
         // Matches packaging/linux/zalom3ui.desktop so GNOME/KDE pair the window with its launcher.
         app_id: Some(if cfg!(target_os = "linux") { "zalom3ui" } else { "com.zalom3ui.windows" }.into()),
         ..Default::default()
@@ -1577,22 +1865,18 @@ impl Render for ZaloApp {
             cx.set_text_rendering_mode(mode);
         }
         self.window_height = f32::from(viewport.height);
-        self.system_dark = matches!(
-            window.appearance(),
-            WindowAppearance::Dark | WindowAppearance::VibrantDark
-        );
+        typography::set_chat_font_scale(self.settings.appearance.chat_font_scale);
+        self.system_dark = self.system_gtk.prefer_dark.unwrap_or_else(|| {
+            matches!(
+                window.appearance(),
+                WindowAppearance::Dark | WindowAppearance::VibrantDark
+            )
+        });
         self.inputs.apply_focus_requests(window, cx);
 
-        // ---- Pictures: stay within the memory budget, free the GPU textures of dropped pictures,
-        // and after this frame fetch again the dropped ones it drew.
+        // ---- Pictures: stay within the memory budget and free GPU textures of dropped pictures.
         self.pictures.enforce_budget();
         self.pictures.release_textures(window);
-        if self.pictures.has_dropped() {
-            let this = cx.weak_entity();
-            window.on_next_frame(move |_, cx| {
-                let _ = this.update(cx, |app, cx| app.fetch_wanted_pictures(cx));
-            });
-        }
 
         // ---- Windows Hello: prompts are parented to this window. Locked with Hello on, it is
         // offered by itself once per lock, when the window is in front.
@@ -1618,6 +1902,7 @@ impl Render for ZaloApp {
             window.set_window_title(&title);
             self.last_title = title;
         }
+        self.sync_window_transparency(window);
         let p = self.current_palette();
         self.sync_component_theme(&p, cx);
 
@@ -1653,14 +1938,20 @@ impl Render for ZaloApp {
         };
         // Linux compositors without server-side decorations (GNOME): draw our own title bar.
         let window_title = self.last_title.clone();
-        let content = titlebar::wrap(content, &window_title, &p, window, cx);
+        let content = titlebar::wrap(
+            content,
+            &window_title,
+            self.system_gtk.decoration_layout.as_deref(),
+            &p,
+            window,
+            cx,
+        );
 
-        div()
+        let root = div()
             .id("zalo-root")
             .size_full()
             .relative()
             .overflow_hidden()
-            .bg(p.background)
             .text_color(p.on_surface)
             .font(typography::root_font())
             .capture_key_down(cx.listener(|app, ev: &KeyDownEvent, _, cx| {
@@ -1685,7 +1976,9 @@ impl Render for ZaloApp {
                     app.dispatch(Message::FileDropped(path.clone()), cx);
                 }
             }))
-            .child(content)
+            .child(content);
+        self.schedule_wanted_pictures_if_needed(window, cx);
+        root
     }
 }
 
@@ -1693,7 +1986,7 @@ impl Render for ZaloApp {
 /// layers (dialogs, call, snackbar, perf), each with Android-style enter and exit motion.
 fn root_layers(
     app: &ZaloApp,
-    p: &M3Palette,
+    p: &GtkPalette,
     active_thread: Option<&ThreadSummary>,
     window: &mut Window,
     cx: &mut Context<ZaloApp>,
@@ -1743,7 +2036,6 @@ fn root_layers(
                 .inset_0()
                 .left(px((1.0 - t) * 96.0))
                 .opacity(t)
-                .bg(p.surface)
                 .child(settings::view_settings(app, p, window, cx)),
         );
     }
@@ -1814,7 +2106,7 @@ fn root_layers(
 /// one pane at a time on narrow ones with Android-style push transitions between them.
 fn workspace(
     app: &ZaloApp,
-    p: &M3Palette,
+    p: &GtkPalette,
     active_thread: Option<&ThreadSummary>,
     window: &mut Window,
     cx: &mut Context<ZaloApp>,
@@ -1855,7 +2147,6 @@ fn workspace(
                         .inset_0()
                         .left(px((1.0 - progress) * 120.0))
                         .opacity(progress.min(1.0))
-                        .bg(cp.chat.chat_bg)
                         .child(pane),
                 );
             }

@@ -1,5 +1,6 @@
 //! Bounded RAM + disk cache for remote avatars, stickers, thumbnails, and photos.
 
+use std::borrow::Cow;
 use std::collections::{HashMap, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -8,6 +9,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime};
 
 use bytes::Bytes;
+use futures_util::StreamExt;
 use sha2::{Digest, Sha256};
 use tokio::sync::watch;
 
@@ -88,9 +90,20 @@ impl MemoryCache {
     }
 }
 
-/// Validates that `url` is a well-formed `http://` or `https://` URL with a host.
-pub fn validate_media_url(raw_url: &str) -> Result<url::Url, String> {
+/// Normalizes a raw media URL (trims whitespace and expands protocol-relative `//...` to `https://...`).
+pub fn normalize_media_url(raw_url: &str) -> Cow<'_, str> {
     let trimmed = raw_url.trim();
+    if trimmed.starts_with("//") {
+        Cow::Owned(format!("https:{trimmed}"))
+    } else {
+        Cow::Borrowed(trimmed)
+    }
+}
+
+/// Validates that `url` is a well-formed `http://` or `https://` URL (or `//...` protocol-relative) with a host.
+pub fn validate_media_url(raw_url: &str) -> Result<url::Url, String> {
+    let normalized = normalize_media_url(raw_url);
+    let trimmed = normalized.as_ref();
     let parsed = url::Url::parse(trimmed)
         .map_err(|e| format!("Invalid media URL '{trimmed}': {e}"))?;
     match parsed.scheme() {
@@ -105,6 +118,28 @@ pub fn validate_media_url(raw_url: &str) -> Result<url::Url, String> {
         return Err("Media URL is missing a host".to_string());
     }
     Ok(parsed)
+}
+
+fn is_zalo_cdn_host(host: Option<&str>) -> bool {
+    let Some(host) = host else {
+        return false;
+    };
+    let lower = host.to_ascii_lowercase();
+    ["zadn.vn", "zdn.vn", "zalo.me", "zaloapp.com", "zalo.vn"]
+        .iter()
+        .any(|d| lower == *d || lower.ends_with(&format!(".{d}")))
+}
+
+fn response_is_html(resp: &reqwest::Response) -> bool {
+    let Some(ct) = resp
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+    else {
+        return false;
+    };
+    let lower = ct.to_ascii_lowercase();
+    lower.contains("text/html") || lower.contains("application/xhtml+xml")
 }
 
 /// Computes a deterministic SHA-256 hex key for a media URL.
@@ -173,7 +208,17 @@ pub struct MediaCache {
 
 impl MediaCache {
     pub fn new(cache_dir: PathBuf) -> Self {
+        let mut headers = reqwest::header::HeaderMap::new();
+        headers.insert(
+            reqwest::header::ACCEPT,
+            reqwest::header::HeaderValue::from_static(
+                "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
+            ),
+        );
         let client = reqwest::Client::builder()
+            .user_agent("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+            .default_headers(headers)
+            .redirect(reqwest::redirect::Policy::limited(10))
             .timeout(Duration::from_secs(15))
             .build()
             .unwrap_or_else(|_| reqwest::Client::new());
@@ -249,7 +294,7 @@ impl MediaCache {
                     // Leader was dropped without a result (cancelled): retry cleanly.
                 }
                 FetchRole::Leader(tx, _guard) => {
-                    let res = self.fetch_uncoalesced(normalized, &key).await;
+                    let res = self.fetch_uncoalesced(&parsed, normalized, &key).await;
                     let _ = tx.send_replace(Some(res.clone()));
                     return res;
                 }
@@ -257,8 +302,31 @@ impl MediaCache {
         }
     }
 
+    /// Removes `url` from both RAM and disk caches (used to self-heal if corrupt bytes were cached).
+    pub async fn invalidate(&self, url: &str) {
+        let Ok(parsed) = validate_media_url(url) else {
+            return;
+        };
+        let key = cache_key_for_url(parsed.as_str());
+        if let Ok(mut mem) = self.memory.lock() {
+            if let Some(prev) = mem.entries.remove(&key) {
+                mem.total_bytes = mem.total_bytes.saturating_sub(prev.len());
+                if let Some(pos) = mem.order.iter().position(|k| k == &key) {
+                    mem.order.remove(pos);
+                }
+            }
+        }
+        let disk_path = self.disk_path_for_key(&key);
+        let _ = tokio::fs::remove_file(disk_path).await;
+    }
+
     /// Disk-then-network fetch for one key; only ever run by the coalescing leader.
-    async fn fetch_uncoalesced(&self, normalized: &str, key: &str) -> Result<Bytes, String> {
+    async fn fetch_uncoalesced(
+        &self,
+        parsed: &url::Url,
+        normalized: &str,
+        key: &str,
+    ) -> Result<Bytes, String> {
         let disk_path = self.disk_path_for_key(key);
         if let Ok(bytes) = tokio::fs::read(&disk_path).await {
             if !bytes.is_empty() {
@@ -270,16 +338,33 @@ impl MediaCache {
             }
         }
 
-        let resp = self
+        let mut resp = self
             .client
             .get(normalized)
             .send()
             .await
             .map_err(|e| format!("Failed to fetch media {normalized}: {e}"))?;
+        if matches!(resp.status().as_u16(), 401 | 403) && is_zalo_cdn_host(parsed.host_str()) {
+            if let Ok(retry) = self
+                .client
+                .get(normalized)
+                .header(reqwest::header::REFERER, "https://chat.zalo.me/")
+                .header(reqwest::header::ORIGIN, "https://chat.zalo.me")
+                .send()
+                .await
+            {
+                resp = retry;
+            }
+        }
         if !resp.status().is_success() {
             return Err(format!(
                 "Media request returned HTTP {} for {normalized}",
                 resp.status().as_u16()
+            ));
+        }
+        if response_is_html(&resp) {
+            return Err(format!(
+                "Media request returned HTML error page instead of media for {normalized}"
             ));
         }
         if let Some(len) = resp
@@ -386,6 +471,204 @@ impl MediaCache {
         }
         Ok(())
     }
+
+    fn downloads_index_path(&self) -> PathBuf {
+        self.cache_dir.join("downloads.json")
+    }
+
+    fn read_downloads_index(&self) -> HashMap<String, String> {
+        fs::read(self.downloads_index_path())
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default()
+    }
+
+    fn save_downloads_index(&self, index: &HashMap<String, String>) {
+        if let Ok(bytes) = serde_json::to_vec(index) {
+            let _ = atomic_write_bytes_no_sync(&self.downloads_index_path(), &bytes);
+        }
+    }
+
+    /// Returns the cached local path for a previously downloaded attachment if it still exists.
+    pub fn cached_download_path(&self, url: &str) -> Option<PathBuf> {
+        let normalized = normalize_media_url(url);
+        let index = self.read_downloads_index();
+        let path = PathBuf::from(index.get(normalized.as_ref())?);
+        path.is_file().then_some(path)
+    }
+
+    /// Downloads an attachment into the user's Downloads folder under its real name (or reuses the
+    /// cached copy), records the URL -> path mapping, and returns the local path.
+    pub async fn download_to_file(&self, url: &str, suggested_name: &str) -> Result<PathBuf, String> {
+        if let Some(path) = self.cached_download_path(url) {
+            return Ok(path);
+        }
+        let parsed = validate_media_url(url)?;
+        let normalized = parsed.as_str().to_string();
+        let dir = downloads_dir();
+        tokio::fs::create_dir_all(&dir)
+            .await
+            .map_err(|e| format!("Failed to create {}: {e}", dir.display()))?;
+
+        let mut index = self.read_downloads_index();
+        let filename = local_download_name(suggested_name, &normalized);
+        let dest = unique_download_path(&dir, &filename, &normalized, &index);
+
+        let mut resp = self
+            .client
+            .get(&normalized)
+            .send()
+            .await
+            .map_err(|e| format!("Failed to download file: {e}"))?;
+        if matches!(resp.status().as_u16(), 401 | 403) && is_zalo_cdn_host(parsed.host_str()) {
+            if let Ok(retry) = self
+                .client
+                .get(&normalized)
+                .header(reqwest::header::REFERER, "https://chat.zalo.me/")
+                .header(reqwest::header::ORIGIN, "https://chat.zalo.me")
+                .send()
+                .await
+            {
+                resp = retry;
+            }
+        }
+        if !resp.status().is_success() {
+            return Err(format!(
+                "Download failed: HTTP {} for {normalized}",
+                resp.status().as_u16()
+            ));
+        }
+        if response_is_html(&resp) {
+            return Err("Download failed: server returned an HTML page instead of a file".to_string());
+        }
+
+        let tmp = dir.join(format!(
+            ".{}.{}.part",
+            std::process::id(),
+            cache_key_for_url(&normalized)
+        ));
+        let write_result: Result<(), String> = async {
+            let mut file = tokio::fs::File::create(&tmp)
+                .await
+                .map_err(|e| format!("Failed to create {}: {e}", tmp.display()))?;
+            let mut stream = resp.bytes_stream();
+            while let Some(chunk) = stream.next().await {
+                let chunk = chunk.map_err(|e| format!("Failed to read download body: {e}"))?;
+                tokio::io::AsyncWriteExt::write_all(&mut file, &chunk)
+                    .await
+                    .map_err(|e| format!("Failed to write {}: {e}", tmp.display()))?;
+            }
+            tokio::io::AsyncWriteExt::flush(&mut file)
+                .await
+                .map_err(|e| format!("Failed to write {}: {e}", tmp.display()))?;
+            Ok(())
+        }
+        .await;
+        if let Err(err) = write_result {
+            let _ = tokio::fs::remove_file(&tmp).await;
+            return Err(err);
+        }
+        if let Err(e) = tokio::fs::rename(&tmp, &dest).await {
+            let _ = tokio::fs::remove_file(&tmp).await;
+            return Err(format!("Failed to save {}: {e}", dest.display()));
+        }
+
+        index.insert(normalized, dest.to_string_lossy().into_owned());
+        self.save_downloads_index(&index);
+        Ok(dest)
+    }
+}
+
+/// The user's Downloads folder (`~/Downloads` fallback when XDG lookup is unavailable).
+pub fn downloads_dir() -> PathBuf {
+    dirs::download_dir()
+        .or_else(|| dirs::home_dir().map(|h| h.join("Downloads")))
+        .unwrap_or_else(|| PathBuf::from("Downloads"))
+}
+
+/// User-facing filename sanitizer: keeps Unicode letters/digits, spaces and common filename
+/// punctuation while stripping path separators and control characters.
+pub fn sanitize_download_filename(name: &str) -> String {
+    let base = Path::new(name)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("");
+    let cleaned: String = base
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || matches!(c, ' ' | '.' | '-' | '_' | '(' | ')' | '&' | '+' | ',' | '\'') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let trimmed = cleaned.trim_matches(|c: char| c == '.' || c.is_whitespace());
+    if trimmed.is_empty() {
+        "attachment.bin".to_string()
+    } else {
+        trimmed.chars().take(150).collect()
+    }
+}
+
+/// Derives the download filename from the attachment's display name, falling back to the URL's
+/// final path segment for an extension or when no usable name was supplied.
+fn local_download_name(suggested_name: &str, url: &str) -> String {
+    let url_name = url::Url::parse(url)
+        .ok()
+        .and_then(|u| {
+            u.path_segments()
+                .and_then(|mut s| s.next_back())
+                .map(|s| s.to_string())
+        })
+        .map(|s| sanitize_download_filename(&s))
+        .filter(|s| s != "attachment.bin");
+    let base = sanitize_download_filename(suggested_name);
+    let has_ext = Path::new(&base).extension().is_some();
+    if base == "attachment.bin" {
+        return url_name.unwrap_or(base);
+    }
+    if !has_ext {
+        if let Some(ext) = url_name
+            .as_deref()
+            .and_then(|n| Path::new(n).extension())
+            .and_then(|e| e.to_str())
+        {
+            return format!("{base}.{ext}");
+        }
+    }
+    base
+}
+
+fn unique_download_path(
+    dir: &Path,
+    filename: &str,
+    normalized_url: &str,
+    index: &HashMap<String, String>,
+) -> PathBuf {
+    let candidate = dir.join(filename);
+    let claimed_by_other_url = index
+        .iter()
+        .any(|(u, p)| u != normalized_url && Path::new(p) == candidate);
+    if !candidate.exists() || !claimed_by_other_url {
+        return candidate;
+    }
+    let stem = Path::new(filename)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or(filename);
+    let ext = Path::new(filename)
+        .extension()
+        .and_then(|s| s.to_str())
+        .map(|e| format!(".{e}"))
+        .unwrap_or_default();
+    for n in 1..10_000u32 {
+        let candidate = dir.join(format!("{stem} ({n}){ext}"));
+        if !candidate.exists() {
+            return candidate;
+        }
+    }
+    dir.join(filename)
 }
 
 /// Best-effort: sets `path`'s modification time to now (used as the LRU clock for pruning).
@@ -509,6 +792,14 @@ mod tests {
     fn validates_http_and_https_urls_only() {
         assert!(validate_media_url("https://cdn.example.com/avatar.png").is_ok());
         assert!(validate_media_url("http://127.0.0.1:3000/img.jpg").is_ok());
+        assert_eq!(
+            validate_media_url(" //s120-ava-talk.zadn.vn/a.jpg ")
+                .unwrap()
+                .as_str(),
+            "https://s120-ava-talk.zadn.vn/a.jpg"
+        );
+        assert!(is_zalo_cdn_host(Some("s120-ava-talk.zadn.vn")));
+        assert!(!is_zalo_cdn_host(Some("example.com")));
         assert!(validate_media_url("file:///etc/passwd").is_err());
         assert!(validate_media_url("javascript:alert(1)").is_err());
         assert!(validate_media_url("not-a-url").is_err());
@@ -533,6 +824,12 @@ mod tests {
         fs::remove_file(dir.join(format!("{key}.bin"))).unwrap();
         let got2 = cache.fetch_bytes(url).await.unwrap();
         assert_eq!(got2.as_ref(), expected.as_slice());
+
+        // Invalidate removes both RAM & disk entries.
+        atomic_write_bytes(&dir.join(format!("{key}.bin")), &expected).unwrap();
+        cache.invalidate(url).await;
+        assert!(!dir.join(format!("{key}.bin")).exists());
+        assert!(!cache.memory.lock().unwrap().entries.contains_key(&key));
 
         cache.clear().unwrap();
         let _ = fs::remove_dir_all(&dir);

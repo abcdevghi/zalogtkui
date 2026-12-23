@@ -1,11 +1,10 @@
-//! Client-side window decorations for Linux compositors that don't draw a title bar
-//! themselves (GNOME/Mutter on Wayland, and some X11 setups).
+//! Client-side window decorations modeled after Libadwaita's `AdwHeaderBar` for Linux
+//! compositors that delegate decorations to the client (GNOME/Mutter on Wayland and some X11 WMs).
 //!
-//! When GPUI reports [`Decorations::Client`], [`wrap`] puts an M3 title bar above the app (drag
-//! to move, double-click to maximize, right-click for the compositor's window menu, plus
-//! minimize / maximize / close) and invisible resize handles on the free window edges.
-//! With server-side decorations (KDE, most X11 window managers, Windows) it returns the
-//! content unchanged.
+//! When GPUI reports [`Decorations::Client`], [`wrap`] draws an Adwaita header bar above the app
+//! (drag to move, double-click to maximize, right-click for the compositor's window menu, plus
+//! flat circular minimize / maximize / close controls) and invisible resize handles on free edges.
+//! Under server-side decorations it returns the content unchanged.
 
 use gpui_kit::{
     div, px, AnyElement, ClickEvent, Context, CursorStyle, Decorations,
@@ -14,28 +13,31 @@ use gpui_kit::{
 };
 
 use super::icons::svg_icon;
-use super::theme::M3Palette;
+use super::theme::GtkPalette;
 use super::typography as ty;
 use super::{Message, ZaloApp};
 
-/// Title bar height (matches libadwaita's compact header bar).
-pub const TITLEBAR_HEIGHT: f32 = 36.0;
+/// Libadwaita header bar height.
+pub const TITLEBAR_HEIGHT: f32 = 42.0;
 /// Width of the invisible resize grips along free window edges.
 const GRIP: f32 = 6.0;
-/// Thinner top grip so the 36px titlebar drag zone and 24px control buttons stay unobstructed.
+/// Thinner top grip so the header bar drag zone and control buttons stay unobstructed.
 const TOP_GRIP: f32 = 4.0;
 
-const ICON_MINIMIZE: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="currentColor" d="M6 17h12v2H6z"/></svg>"##;
-const ICON_MAXIMIZE: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="currentColor" d="M5 5h14v14H5V5zm2 2v10h10V7H7z"/></svg>"##;
-const ICON_RESTORE: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="currentColor" d="M8 4h12v12h-3v-2h1V6h-8v1H8V4zM4 8h12v12H4V8zm2 2v8h8v-8H6z"/></svg>"##;
-const ICON_CLOSE: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="currentColor" d="M18.3 5.71 16.89 4.3 12 9.17 7.11 4.3 5.7 5.71 10.59 10.6 5.7 15.49l1.41 1.41L12 12.01l4.89 4.89 1.41-1.41-4.89-4.89z"/></svg>"##;
+const ICON_MINIMIZE: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path fill="currentColor" d="M3 10h10v1.5H3z"/></svg>"##;
+const ICON_MAXIMIZE: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path fill="currentColor" d="M3.5 3.5v9h9v-9h-9zm1.5 1.5h6v6H5V5z"/></svg>"##;
+const ICON_RESTORE: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path fill="currentColor" d="M5.5 2.5v2h-2v9h9v-2h2v-9h-9zm1.5 1.5h6v6h-.5v-5.5H7V4zm-2 2h6v6H5V6z"/></svg>"##;
+const ICON_CLOSE: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path fill="currentColor" d="M4.22 3.16 8 6.94l3.78-3.78 1.06 1.06L9.06 8l3.78 3.78-1.06 1.06L8 9.06l-3.78 3.78-1.06-1.06L6.94 8 3.16 4.22z"/></svg>"##;
 
-/// Wraps `content` with a client-side title bar and resize grips when the compositor asks the
-/// app to draw its own decorations; otherwise returns `content` as is.
+use crate::backend::gtk_settings::{parse_decoration_layout, HeaderButton};
+
+/// Wraps `content` with a Libadwaita-style client-side header bar when the compositor asks the
+/// app to draw its own decorations; otherwise returns `content` unchanged.
 pub fn wrap(
     content: AnyElement,
     title: &str,
-    p: &M3Palette,
+    decoration_layout: Option<&str>,
+    p: &GtkPalette,
     window: &Window,
     cx: &mut Context<ZaloApp>,
 ) -> AnyElement {
@@ -44,19 +46,78 @@ pub fn wrap(
     };
     let maximized = window.is_maximized();
     let controls = window.window_controls();
+    let (left_layout, right_layout) = parse_decoration_layout(decoration_layout);
 
-    let drag_area = div()
+    let build_button = |kind: HeaderButton, side: &'static str, cx: &mut Context<ZaloApp>| -> Option<AnyElement> {
+        match kind {
+            HeaderButton::Minimize if controls.minimize => Some(
+                control_button(
+                    if side == "l" { "csd-min-l" } else { "csd-min-r" },
+                    ICON_MINIMIZE,
+                    false,
+                    p,
+                    |_, window, _| window.minimize_window(),
+                )
+                .into_any_element(),
+            ),
+            HeaderButton::Maximize if controls.maximize => {
+                let icon = if maximized { ICON_RESTORE } else { ICON_MAXIMIZE };
+                Some(
+                    control_button(
+                        if side == "l" { "csd-max-l" } else { "csd-max-r" },
+                        icon,
+                        false,
+                        p,
+                        |_, window, _| window.zoom_window(),
+                    )
+                    .into_any_element(),
+                )
+            }
+            HeaderButton::Close => {
+                let close_target = cx.weak_entity();
+                Some(
+                    control_button(
+                        if side == "l" { "csd-close-l" } else { "csd-close-r" },
+                        ICON_CLOSE,
+                        true,
+                        p,
+                        move |_, _, cx| {
+                            let _ = close_target.update(cx, |app, cx| {
+                                app.dispatch(Message::WindowCloseRequested, cx)
+                            });
+                        },
+                    )
+                    .into_any_element(),
+                )
+            }
+            _ => None,
+        }
+    };
+
+    let mut left_buttons = div().flex().items_center().gap(px(6.0));
+    for kind in left_layout {
+        if let Some(btn) = build_button(kind, "l", cx) {
+            left_buttons = left_buttons.child(btn);
+        }
+    }
+    let mut right_buttons = div().flex().items_center().justify_end().gap(px(6.0));
+    for kind in right_layout {
+        if let Some(btn) = build_button(kind, "r", cx) {
+            right_buttons = right_buttons.child(btn);
+        }
+    }
+
+    let bar = div()
         .id("csd-drag")
-        .flex_1()
-        .h_full()
+        .flex_none()
+        .h(px(TITLEBAR_HEIGHT))
+        .w_full()
+        .px(px(10.0))
         .flex()
         .items_center()
-        .pl(px(16.0))
-        .child(
-            ty::title_small(title.to_string())
-                .text_color(p.on_surface_variant)
-                .whitespace_nowrap(),
-        )
+        .bg(p.surface_container)
+        .border_b_1()
+        .border_color(p.outline_variant)
         .on_mouse_down(MouseButton::Left, |ev: &MouseDownEvent, window, _| {
             if ev.click_count >= 2 {
                 window.zoom_window();
@@ -66,37 +127,15 @@ pub fn wrap(
         })
         .on_mouse_down(MouseButton::Right, |ev: &MouseDownEvent, window, _| {
             window.show_window_menu(ev.position);
-        });
-
-    let mut buttons = div().flex().items_center().gap(px(6.0)).pr(px(8.0));
-    if controls.minimize {
-        buttons = buttons.child(control_button("csd-min", ICON_MINIMIZE, p, |_, window, _| {
-            window.minimize_window();
-        }));
-    }
-    if controls.maximize {
-        let icon = if maximized { ICON_RESTORE } else { ICON_MAXIMIZE };
-        buttons = buttons.child(control_button("csd-max", icon, p, |_, window, _| {
-            window.zoom_window();
-        }));
-    }
-    // Close goes through the controller, like the compositor's close request (tray or quit).
-    let close_target = cx.weak_entity();
-    buttons = buttons.child(control_button("csd-close", ICON_CLOSE, p, move |_, _, cx| {
-        let _ = close_target.update(cx, |app, cx| app.dispatch(Message::WindowCloseRequested, cx));
-    }));
-
-    let bar = div()
-        .flex_none()
-        .h(px(TITLEBAR_HEIGHT))
-        .w_full()
-        .flex()
-        .items_center()
-        .bg(if p.amoled { p.background } else { p.surface_container })
-        .border_b_1()
-        .border_color(p.outline_variant)
-        .child(drag_area)
-        .child(buttons);
+        })
+        .child(div().flex_1().min_w_0().flex().items_center().child(left_buttons))
+        .child(
+            ty::title_small(title.to_string())
+                .flex_none()
+                .text_color(p.on_surface)
+                .whitespace_nowrap(),
+        )
+        .child(div().flex_1().min_w_0().flex().items_center().justify_end().child(right_buttons));
 
     let mut root = div()
         .size_full()
@@ -155,14 +194,20 @@ pub fn wrap(
     root.into_any_element()
 }
 
-/// A 24px round title-bar button (libadwaita style) with a hover tint.
+/// A 24px circular Libadwaita header-bar window button with subtle hover fill.
 fn control_button(
     id: &'static str,
     icon: &'static str,
-    p: &M3Palette,
+    is_close: bool,
+    p: &GtkPalette,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut gpui_kit::App) + 'static,
 ) -> impl IntoElement {
-    let hover = p.on_surface.alpha(0.10);
+    let base_bg = p.on_surface.alpha(0.08);
+    let hover_bg = if is_close {
+        p.on_surface.alpha(0.16)
+    } else {
+        p.on_surface.alpha(0.14)
+    };
     div()
         .id(id)
         .size(px(24.0))
@@ -170,11 +215,10 @@ fn control_button(
         .flex()
         .items_center()
         .justify_center()
-        .bg(p.on_surface.alpha(0.06))
-        .hover(move |s| s.bg(hover))
+        .bg(base_bg)
+        .hover(move |s| s.bg(hover_bg))
         .cursor(CursorStyle::PointingHand)
-        // Keep presses on the buttons from starting a window move.
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(on_click)
-        .child(svg_icon(icon, 16.0, p.on_surface))
+        .child(svg_icon(icon, 14.0, p.on_surface))
 }

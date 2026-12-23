@@ -1,5 +1,5 @@
 //! Settings keeps navigation visible beside the active page on wide windows.
-//! Subpages: Appearance (live preview, 4x Easter egg, accents, theme mode…), Privacy (app lock PIN,
+//! Subpages: Appearance (live preview, accents, theme mode…), Privacy (app lock PIN,
 //! screen privacy), Notifications & calls (device pickers), Chats (storage), Extras (every optional
 //! feature), Connection (core mode, Android relay with scannable QR, desktop integration), Account
 //! and Developer (perf overlay, replay mode, debug logs).
@@ -10,7 +10,7 @@ use gpui_kit::{
     IntoElement, ParentElement as _, SharedString, SpringAnimation, Styled as _, Window,
 };
 
-use crate::models::{ChatAccent, ThemeMode};
+use crate::models::{ChatAccent, ThemeMode, WindowOpacityMode};
 use crate::ui::icons::{
     svg_icon, svg_raw, ICON_BACK, ICON_CHAT, ICON_CHECK, ICON_CHEVRON_RIGHT, ICON_CLOUD, ICON_CODE,
     ICON_COMPUTER, ICON_COPY, ICON_DELETE, ICON_DOWNLOAD, ICON_EXTRAS, ICON_LOCK, ICON_PALETTE,
@@ -18,11 +18,11 @@ use crate::ui::icons::{
 };
 use crate::ui::motion::{self, Enter};
 use crate::ui::runtime::InputOptions;
-use crate::ui::theme::{accent_swatch_color, hex, lerp_color, Color, M3Palette};
+use crate::ui::theme::{accent_swatch_color, hex, lerp_color, Color, GtkPalette};
 use crate::ui::typography as ty;
 use crate::ui::widgets::{
-    self, bare_input, col, connected_button_group, four_x_badge, group_row, icon_button, m3_select,
-    m3_slider, m3_switch, pill_chip, pressable, row, scroll_area, section_header, settings_group,
+    self, bare_input, col, connected_button_group, group_row, icon_button, gtk_select,
+    gtk_slider, gtk_switch, pill_chip, pressable, row, scroll_area, section_header, settings_group,
     spacer, ButtonKind,
 };
 use crate::ui::{Message, SettingsPage, ZaloApp};
@@ -43,10 +43,10 @@ mod os_text {
 }
 #[cfg(not(windows))]
 mod os_text {
-    pub const SYSTEM_ACCENT_SHORT: &str = "System accent";
-    pub const SYSTEM_ACCENT_TITLE: &str = "System Accent Color";
-    pub const SYSTEM_ACCENT_USE: &str = "Use your desktop's accent color";
-    pub const SYSTEM_ACCENT_MATCH: &str = "Match your desktop's accent color (when it provides one)";
+    pub const SYSTEM_ACCENT_SHORT: &str = "GTK accent";
+    pub const SYSTEM_ACCENT_TITLE: &str = "Follow system GTK accent";
+    pub const SYSTEM_ACCENT_USE: &str = "Use your system GTK accent color";
+    pub const SYSTEM_ACCENT_MATCH: &str = "Match your system GTK theme accent (when available)";
     pub const NOTIFICATIONS_SUB: &str =
         "Show native desktop notifications for incoming messages & calls";
     pub const AUTOSTART_TITLE: &str = "Start at login";
@@ -90,7 +90,7 @@ const WIDE_CONNECTION: f32 = 1280.0;
 
 pub fn view_settings(
     app: &ZaloApp,
-    p: &M3Palette,
+    p: &GtkPalette,
     window: &mut Window,
     cx: &mut Context<ZaloApp>,
 ) -> AnyElement {
@@ -120,9 +120,6 @@ pub fn view_settings(
         action_row = action_row.child(title);
     }
     action_row = action_row.child(spacer());
-    if p.ultra_expressive {
-        action_row = action_row.child(div().px(px(12.0)).child(four_x_badge(42.0, true)));
-    }
 
     let body: AnyElement = match page {
         SettingsPage::Top => view_top_page(app, p, cx),
@@ -194,8 +191,8 @@ fn toggle(
     Item::Toggle { key, title, sub: sub.into(), on, msg: msg(!on) }
 }
 
-/// Turns items into one stacked group card (M3E 24/6 corners, 4px gaps).
-fn group(items: Vec<Item>, app: &ZaloApp, p: &M3Palette, cx: &mut Context<ZaloApp>) -> AnyElement {
+/// Turns items into a Libadwaita `.boxed-list` preference group (12px outer corners, hairline dividers).
+fn group(items: Vec<Item>, app: &ZaloApp, p: &GtkPalette, cx: &mut Context<ZaloApp>) -> AnyElement {
     let count = items.len();
     let motion = app.motion();
     let mut out: Vec<AnyElement> = Vec::with_capacity(count);
@@ -213,7 +210,7 @@ fn group(items: Vec<Item>, app: &ZaloApp, p: &M3Palette, cx: &mut Context<ZaloAp
                             .child(ty::body_medium(sub).text_color(p.on_surface_variant)),
                     )
                     // The row itself toggles; the switch only mirrors the state.
-                    .child(m3_switch(format!("set-{key}-sw"), on, p, motion, Message::Noop, cx))
+                    .child(gtk_switch(format!("set-{key}-sw"), on, p, motion, Message::Noop, cx))
                     .into_any_element()
             }
             Item::Nav { key, icon, title, sub, page } => {
@@ -256,7 +253,7 @@ fn body(py: f32) -> Div {
     col().w_full().px(px(16.0)).py(px(py)).gap(px(8.0))
 }
 
-fn header(title: &'static str, p: &M3Palette) -> AnyElement {
+fn header(title: &'static str, p: &GtkPalette) -> AnyElement {
     section_header(title, p).px(px(4.0)).pt(px(4.0)).pb(px(0.0)).into_any_element()
 }
 
@@ -265,7 +262,7 @@ fn page_col(children: Vec<AnyElement>) -> AnyElement {
 }
 
 /// Title + subtitle column that fills the row.
-fn label(title: &'static str, sub: impl Into<SharedString>, p: &M3Palette) -> Div {
+fn label(title: &'static str, sub: impl Into<SharedString>, p: &GtkPalette) -> Div {
     col()
         .flex_1()
         .min_w(px(0.0))
@@ -281,24 +278,23 @@ fn small_button(
     icon: Option<&'static str>,
     text: impl Into<SharedString>,
     kind: ButtonKind,
-    p: &M3Palette,
+    p: &GtkPalette,
     app: &ZaloApp,
     msg: Message,
     cx: &Context<ZaloApp>,
 ) -> AnyElement {
     let (bg, fg, border) = match kind {
         ButtonKind::Filled => (Some(p.primary), p.on_primary, None),
-        ButtonKind::Tonal => (Some(p.secondary_container), p.on_secondary_container, None),
-        ButtonKind::Outlined => (None, p.primary, Some(p.outline)),
+        ButtonKind::Tonal => (Some(p.surface_container_highest), p.on_surface, None),
+        ButtonKind::Outlined => (Some(p.surface_container_low), p.on_surface, Some(p.outline_variant)),
         ButtonKind::Text => (None, p.primary, None),
         ButtonKind::Danger => (Some(p.error), p.on_error, None),
     };
     let mut b = pressable(id, fg)
-        .radius(16.0)
-        .pressed_radius(10.0)
+        .radius(6.0)
         .motion(app.motion())
         .h(px(32.0))
-        .px(px(14.0))
+        .px(px(12.0))
         .flex()
         .flex_row()
         .items_center()
@@ -329,7 +325,7 @@ fn field(
     masked: bool,
     on_change: impl Fn(String) -> Message + 'static,
     submit: Option<Message>,
-    p: &M3Palette,
+    p: &GtkPalette,
     window: &mut Window,
     cx: &mut Context<ZaloApp>,
 ) -> Div {
@@ -339,10 +335,12 @@ fn field(
     }
     let input: Entity<InputState> = app.text_input(key, value, opts, on_change, submit, window, cx);
     row()
-        .min_h(px(40.0))
-        .px(px(14.0))
-        .rounded(px(10.0))
-        .bg(p.surface_container_highest)
+        .min_h(px(36.0))
+        .px(px(10.0))
+        .rounded(px(6.0))
+        .bg(p.surface_container_lowest)
+        .border_1()
+        .border_color(p.outline_variant)
         .child(bare_input(&input))
 }
 
@@ -350,13 +348,13 @@ fn field(
 // Top page
 // ============================================================================
 
-fn view_top_page(app: &ZaloApp, p: &M3Palette, cx: &mut Context<ZaloApp>) -> AnyElement {
+fn view_top_page(app: &ZaloApp, p: &GtkPalette, cx: &mut Context<ZaloApp>) -> AnyElement {
     let ap = &app.settings.appearance;
     let mut out: Vec<AnyElement> = Vec::new();
 
     if app.status.is_logged_in() {
         let name = app.status.own_name.clone().unwrap_or_else(|| "Zalo account".to_string());
-        let image = app.status.own_avatar.as_deref().and_then(|u| app.image(u));
+        let image = app.status.own_avatar.as_deref().and_then(|u| app.avatar_image(u));
         let key = app.status.own_id.clone().unwrap_or_else(|| "me".to_string());
         out.push(
             row()
@@ -378,11 +376,14 @@ fn view_top_page(app: &ZaloApp, p: &M3Palette, cx: &mut Context<ZaloApp>) -> Any
         );
     }
 
-    let mut parts = vec![ap.theme_mode.label().to_string()];
-    parts.push(if ap.dynamic_color { SYSTEM_ACCENT_SHORT.to_string() } else { ap.accent.label().to_string() });
-    if ap.amoled_black {
-        parts.push("Pure black".to_string());
-    }
+    let parts = [
+        ap.theme_mode.label().to_string(),
+        if ap.dynamic_color {
+            SYSTEM_ACCENT_SHORT.to_string()
+        } else {
+            ap.accent.label().to_string()
+        },
+    ];
     let nav = |key, icon, title, sub: &str, page| Item::Nav { key, icon, title, sub: sub.to_string().into(), page };
     let categories = vec![
         nav("appearance", ICON_PALETTE, "Appearance", &parts.join(" · "), SettingsPage::Appearance),
@@ -416,7 +417,7 @@ fn view_top_page(app: &ZaloApp, p: &M3Palette, cx: &mut Context<ZaloApp>) -> Any
             SettingsPage::Chats,
         ),
         nav("extras", ICON_EXTRAS, "Extras", "Optional features, all off at first", SettingsPage::Extras),
-        nav("connection", ICON_CLOUD, "Connection", "This PC, remote server, relay to Android", SettingsPage::Connection),
+        nav("connection", ICON_CLOUD, "Connection", "This device, remote server, relay to Android", SettingsPage::Connection),
         nav("account", ICON_PEOPLE, "Account", "Sync, restart, log out", SettingsPage::Account),
     ];
     out.push(group(categories, app, p, cx));
@@ -451,7 +452,7 @@ fn crossfade_colors(
 
 fn view_appearance_page(
     app: &ZaloApp,
-    p: &M3Palette,
+    p: &GtkPalette,
     window: &mut Window,
     cx: &mut Context<ZaloApp>,
 ) -> AnyElement {
@@ -469,29 +470,27 @@ fn view_appearance_page(
         .into_any_element()
     };
 
-    let badge: AnyElement = if ap.ultra_expressive {
-        // Pops in on a spring.
-        motion::enter(div().child(four_x_badge(48.0, true)), "settings-4x-badge", Enter::Rise(10.0), motion)
-            .into_any_element()
-    } else {
-        ty::label_medium("M3 Expressive").text_color(p.primary).into_any_element()
+    let badge_label = match app.system_gtk.summary_label() {
+        Some(summary) => format!("GTK · {summary}"),
+        None => "GTK / Libadwaita".to_string(),
     };
-    let bubble = || div().px(px(13.0)).py(px(9.0)).rounded(px(18.0)).max_w_full();
+    let badge = ty::label_medium(badge_label).text_color(p.primary);
+    let bubble = || div().px(px(12.0)).py(px(8.0)).rounded(px(12.0)).max_w_full();
     let in_bubble = fade(
-        bubble().child(ty::body_medium("Hey! Loving the new native M3E theme ✨").text_color(p.chat.on_incoming)),
+        bubble().child(ty::chat_body_medium("Following your system GTK theme ✨").text_color(p.chat.on_incoming)),
         1,
         "preview-in",
     );
     let out_bubble = fade(
-        bubble().child(ty::body_medium("Zero WebView2, instant startup!").text_color(p.chat.on_outgoing)),
+        bubble().child(ty::chat_body_medium("Ctrl+K search · Ctrl+, settings · Ctrl+Q quit").text_color(p.chat.on_outgoing)),
         2,
         "preview-out",
     );
-    let card = fade(
+    let preview = fade(
         div()
             .w_full()
             .p(px(16.0))
-            .rounded(px(18.0))
+            .rounded(px(12.0))
             .border_1()
             .border_color(p.outline_variant)
             .flex()
@@ -509,23 +508,15 @@ fn view_appearance_page(
         0,
         "preview-bg",
     );
-    // Tapping the preview 5 times unlocks the "4x faster" Easter egg.
-    let preview = pressable("settings-preview", p.on_surface)
-        .radius(24.0)
-        .motion(motion)
-        .w_full()
-        .on_click_msg(Message::TapAppearancePreview, cx)
-        .child(card);
 
-    // 7 accent swatches with a selection ring that springs in. Using a uniform 76px tile width
-    // gives a balanced 4+3 grid on 420px narrow panes (no orphan single swatch) and 1 row when wide.
+    // 7 Libadwaita accent swatches.
     let mut swatches = row().flex_wrap().gap(px(8.0)).w_full();
     for accent in ChatAccent::ALL {
         let color = accent_swatch_color(accent);
         let selected = !ap.dynamic_color && ap.accent == accent;
         let is_fallback = ap.dynamic_color && ap.accent == accent;
         let ring = if is_fallback { p.outline } else { p.on_surface };
-        let check_fg = if accent == ChatAccent::Gold { hex(0x1A1206) } else { hex(0xFFFFFF) };
+        let check_fg = if accent == ChatAccent::Amber { hex(0x1E1A0F) } else { hex(0xFFFFFF) };
         let mut dot = div()
             .size(px(34.0))
             .rounded_full()
@@ -586,7 +577,7 @@ fn view_appearance_page(
         None => SYSTEM_ACCENT_MATCH.to_string(),
     };
 
-    let mut items = vec![
+    let items = vec![
         Item::Body(
             body(14.0)
                 .gap(px(10.0))
@@ -598,7 +589,7 @@ fn view_appearance_page(
         Item::Body(
             body(14.0)
                 .gap(px(10.0))
-                .child(ty::body_large("Dark mode").text_color(p.on_surface))
+                .child(ty::body_large("Color scheme").text_color(p.on_surface))
                 .child(mode_bar)
                 .into_any_element(),
         ),
@@ -609,36 +600,149 @@ fn view_appearance_page(
             ap.tinted_background,
             Message::SetTintedBackground,
         ),
+        Item::Body(
+            body(12.0)
+                .child(
+                    row()
+                        .w_full()
+                        .child(ty::body_large("Chat font scale").text_color(p.on_surface))
+                        .child(spacer())
+                        .child(
+                            ty::label_large(format!("{}%", (ap.chat_font_scale.clamp(0.75, 1.60) * 100.0).round() as u32))
+                                .text_color(p.primary),
+                        ),
+                )
+                .child(gtk_slider(
+                    "settings-chat-font-scale",
+                    ap.chat_font_scale.clamp(0.75, 1.60),
+                    0.75..=1.60,
+                    p,
+                    |v| Message::SetChatFontScale((v * 20.0).round() / 20.0),
+                    cx,
+                ))
+                .into_any_element(),
+        ),
+        Item::Body({
+            let x11 = app.x11_opacity_info;
+            let opacity_sub: &'static str = if x11.is_x11 {
+                if ap.window_opacity_mode == WindowOpacityMode::WholeWindow {
+                    "Using X11 compositor opacity across the whole window"
+                } else if !x11.argb_visual && x11.depth != 0 {
+                    "24-bit X11 visual — falling back to compositor whole-window opacity"
+                } else {
+                    "Background only (Sonora-style) — text and bubbles stay sharp and opaque"
+                }
+            } else {
+                "Background only (Sonora-style) — text, bubbles, and icons stay opaque"
+            };
+            let mut block = body(12.0)
+                .child(
+                    row()
+                        .w_full()
+                        .child(label("Window opacity", opacity_sub, p))
+                        .child(
+                            ty::label_large(format!("{}%", (ap.window_opacity.clamp(0.40, 1.0) * 100.0).round() as u32))
+                                .text_color(p.primary),
+                        ),
+                )
+                .child(gtk_slider(
+                    "settings-window-opacity",
+                    ap.window_opacity.clamp(0.40, 1.0),
+                    0.40..=1.0,
+                    p,
+                    |v| Message::SetWindowOpacity((v * 20.0).round() / 20.0),
+                    cx,
+                ));
+            if x11.is_x11 {
+                block = block.child(connected_button_group(
+                    "settings-window-opacity-mode",
+                    vec![
+                        (
+                            "Background only".into(),
+                            ap.window_opacity_mode == WindowOpacityMode::BackgroundOnly,
+                            Message::SetWindowOpacityMode(WindowOpacityMode::BackgroundOnly),
+                        ),
+                        (
+                            "Whole window".into(),
+                            ap.window_opacity_mode == WindowOpacityMode::WholeWindow,
+                            Message::SetWindowOpacityMode(WindowOpacityMode::WholeWindow),
+                        ),
+                    ],
+                    p,
+                    motion,
+                    cx,
+                ));
+            }
+            block.into_any_element()
+        }),
         toggle(
-            "amoled",
-            "Pure black (AMOLED)",
-            "True #000000 surfaces in dark mode with elevated card ladder",
-            ap.amoled_black,
-            Message::SetAmoledBlack,
+            "window-blur",
+            "Window blur (X11 compositor)",
+            if app.x11_opacity_info.is_x11 {
+                if app.x11_opacity_info.compositor_active {
+                    "Requests compositor blur behind the window (KWin / Picom), even at 100% opacity"
+                } else {
+                    "No X11 compositor detected — blur requires KWin, Picom, or another X11 compositor"
+                }
+            } else {
+                "Requests compositor blur behind the window when supported"
+            },
+            ap.window_blur,
+            Message::SetWindowBlur,
         ),
         toggle(
             "reduced",
             "Reduced motion",
-            "Minimize animations and subtle waves",
+            "Minimize transitions and animations",
             app.settings.reduced_motion,
             Message::SetReducedMotion,
         ),
     ];
-    if ap.ultra_expressive {
-        items.push(toggle(
-            "4x",
-            "4x faster mode",
-            "Oversized SoftBurst M3 Expressive controls (Easter egg)",
-            ap.ultra_expressive,
-            Message::SetUltraExpressive,
-        ));
-    }
+
+    let gtk_detail = {
+        let mut parts = Vec::new();
+        if let Some(t) = &app.system_gtk.theme_name {
+            parts.push(format!("Theme: {t}"));
+        }
+        if let Some(f) = &app.system_gtk.font_label {
+            parts.push(format!("Font: {f}"));
+        }
+        if let Some(src) = &app.system_gtk.source {
+            parts.push(src.clone());
+        }
+        if parts.is_empty() {
+            "No custom GTK config detected — using Adwaita defaults".to_string()
+        } else {
+            parts.join(" · ")
+        }
+    };
+    let gtk_items = vec![Item::Body(
+        row()
+            .w_full()
+            .px(px(16.0))
+            .py(px(12.0))
+            .gap(px(12.0))
+            .child(label("System GTK settings", gtk_detail, p))
+            .child(small_button(
+                "settings-reload-gtk",
+                Some(ICON_SYNC),
+                "Reload",
+                ButtonKind::Tonal,
+                p,
+                app,
+                Message::ReloadSystemGtk,
+                cx,
+            ))
+            .into_any_element(),
+    )];
 
     col()
         .w_full()
         .gap(px(12.0))
         .child(preview)
         .child(group(items, app, p, cx))
+        .child(header("Linux desktop", p))
+        .child(group(gtk_items, app, p, cx))
         .into_any_element()
 }
 
@@ -648,7 +752,7 @@ fn view_appearance_page(
 
 fn view_privacy_page(
     app: &ZaloApp,
-    p: &M3Palette,
+    p: &GtkPalette,
     window: &mut Window,
     cx: &mut Context<ZaloApp>,
 ) -> AnyElement {
@@ -677,7 +781,7 @@ fn view_privacy_page(
                 .child(spacer())
                 .child(ty::label_large(format!("{}s", s.app_lock_timeout_secs)).text_color(p.primary)),
         )
-        .child(m3_slider(
+        .child(gtk_slider(
             "settings-lock-timeout",
             s.app_lock_timeout_secs as f32,
             15.0..=600.0,
@@ -746,7 +850,7 @@ fn device_row(
     devices: &[String],
     selected: &Option<String>,
     make: fn(String) -> Message,
-    p: &M3Palette,
+    p: &GtkPalette,
     cx: &Context<ZaloApp>,
 ) -> Item {
     let options = devices
@@ -757,7 +861,7 @@ fn device_row(
         body(13.0)
             .gap(px(10.0))
             .child(label(title, sub, p).flex_none().w_full())
-            .child(div().w_full().child(m3_select(
+            .child(div().w_full().child(gtk_select(
                 key,
                 "System default",
                 selected.clone().map(SharedString::from),
@@ -769,7 +873,7 @@ fn device_row(
     )
 }
 
-fn view_notifications_page(app: &ZaloApp, p: &M3Palette, cx: &mut Context<ZaloApp>) -> AnyElement {
+fn view_notifications_page(app: &ZaloApp, p: &GtkPalette, cx: &mut Context<ZaloApp>) -> AnyElement {
     let s = &app.settings;
     let notif = vec![
         toggle(
@@ -828,7 +932,7 @@ fn view_notifications_page(app: &ZaloApp, p: &M3Palette, cx: &mut Context<ZaloAp
 // 4. Chats
 // ============================================================================
 
-fn stat_row(title: &'static str, sub: String, value: String, emphasize: bool, p: &M3Palette) -> Item {
+fn stat_row(title: &'static str, sub: String, value: String, emphasize: bool, p: &GtkPalette) -> Item {
     let val = if emphasize {
         ty::title_small(value).font_weight(ty::SEMIBOLD).text_color(p.primary)
     } else {
@@ -846,7 +950,7 @@ fn stat_row(title: &'static str, sub: String, value: String, emphasize: bool, p:
     )
 }
 
-fn view_chats_page(app: &ZaloApp, p: &M3Palette, cx: &mut Context<ZaloApp>) -> AnyElement {
+fn view_chats_page(app: &ZaloApp, p: &GtkPalette, cx: &mut Context<ZaloApp>) -> AnyElement {
     let top = vec![toggle(
         "official",
         "Hide official accounts",
@@ -901,7 +1005,7 @@ fn list_line(
     text: String,
     action: &'static str,
     msg: Message,
-    p: &M3Palette,
+    p: &GtkPalette,
     app: &ZaloApp,
     cx: &Context<ZaloApp>,
 ) -> AnyElement {
@@ -920,7 +1024,7 @@ fn list_line(
 
 fn view_extras_page(
     app: &ZaloApp,
-    p: &M3Palette,
+    p: &GtkPalette,
     window: &mut Window,
     cx: &mut Context<ZaloApp>,
 ) -> AnyElement {
@@ -1198,7 +1302,7 @@ fn view_extras_page(
 
 fn view_connection_page(
     app: &ZaloApp,
-    p: &M3Palette,
+    p: &GtkPalette,
     window: &mut Window,
     cx: &mut Context<ZaloApp>,
 ) -> AnyElement {
@@ -1208,7 +1312,7 @@ fn view_connection_page(
     let mode = connected_button_group(
         "settings-core-mode",
         vec![
-            ("This PC".into(), srv.on_device, Message::SetServerOnDevice(true)),
+            ("This device".into(), srv.on_device, Message::SetServerOnDevice(true)),
             ("Remote server".into(), !srv.on_device, Message::SetServerOnDevice(false)),
         ],
         p,
@@ -1309,7 +1413,7 @@ fn view_connection_page(
                             .text_color(if relay_running { p.primary } else { p.on_surface_variant }),
                         ),
                 )
-                .child(m3_switch("settings-relay-sw", relay_enabled, p, motion, Message::Noop, cx)),
+                .child(gtk_switch("settings-relay-sw", relay_enabled, p, motion, Message::Noop, cx)),
         )
         .child(row().w_full().gap(px(12.0))
             .child(labeled("Bind address", host).flex_1().min_w(px(0.0)))
@@ -1462,7 +1566,7 @@ fn action_row(
     sub: &'static str,
     title_color: Color,
     button: AnyElement,
-    p: &M3Palette,
+    p: &GtkPalette,
 ) -> Item {
     Item::Body(
         row()
@@ -1483,7 +1587,7 @@ fn action_row(
     )
 }
 
-fn view_account_page(app: &ZaloApp, p: &M3Palette, cx: &mut Context<ZaloApp>) -> AnyElement {
+fn view_account_page(app: &ZaloApp, p: &GtkPalette, cx: &mut Context<ZaloApp>) -> AnyElement {
     use crate::backend::updater::{is_portable_install, InstallMethod, UpdateState, CURRENT_VERSION};
 
     let name = app.status.own_name.clone().unwrap_or_else(|| "Not signed in".to_string());
@@ -1732,7 +1836,7 @@ fn view_account_page(app: &ZaloApp, p: &M3Palette, cx: &mut Context<ZaloApp>) ->
 // 8. Developer
 // ============================================================================
 
-fn view_developer_page(app: &ZaloApp, p: &M3Palette, cx: &mut Context<ZaloApp>) -> AnyElement {
+fn view_developer_page(app: &ZaloApp, p: &GtkPalette, cx: &mut Context<ZaloApp>) -> AnyElement {
     let modes = connected_button_group(
         "settings-replay-mode",
         ["null", "newest", "page"]

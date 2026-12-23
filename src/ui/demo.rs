@@ -90,11 +90,10 @@ pub fn populate(app: &mut ZaloApp, view: &str) {
         ThemeMode::Light
     };
 
-    if std::env::var_os("ZALO_DEMO_GOLD_BLACK").is_some() {
+    if std::env::var_os("ZALO_DEMO_AMBER_DARK").is_some() {
         app.settings.appearance.theme_mode = ThemeMode::Dark;
         app.settings.appearance.dynamic_color = false;
-        app.settings.appearance.accent = crate::models::ChatAccent::Gold;
-        app.settings.appearance.amoled_black = true;
+        app.settings.appearance.accent = crate::models::ChatAccent::Amber;
     }
     let linh = ThreadRef::new("user", "linh");
     let team = ThreadRef::new("group", "team");
@@ -240,7 +239,11 @@ pub fn populate(app: &mut ZaloApp, view: &str) {
         "info:group-owner" | "info:group-member" | "group:readonly" => {
             let owner = view == "info:group-owner";
             let locks = GroupLocks { rename: true, pin: true, create_note: true, create_poll: true, send: true };
-            let member = |id: &str, name: &str| GroupMember { id: id.into(), name: name.into() };
+            let member = |id: &str, name: &str| GroupMember {
+                id: id.into(),
+                name: name.into(),
+                avatar: String::new(),
+            };
             app.thread_info.insert(
                 team.key(),
                 ThreadInfoState {

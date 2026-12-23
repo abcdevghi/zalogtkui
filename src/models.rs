@@ -153,6 +153,10 @@ fn default_true() -> bool {
     true
 }
 
+fn default_one() -> f32 {
+    1.0
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StickerRef {
@@ -202,19 +206,35 @@ pub struct Attachment {
     pub domain: Option<String>,
     #[serde(default)]
     pub phone: Option<String>,
+    #[serde(default)]
+    pub avatar: Option<String>,
+}
+
+pub fn is_remote_media_url(raw: &str) -> bool {
+    let s = raw.trim();
+    s.starts_with("http://") || s.starts_with("https://") || s.starts_with("//")
 }
 
 impl Attachment {
     pub fn remote_thumb(&self) -> Option<&str> {
         self.thumb
             .as_deref()
-            .filter(|s| s.starts_with("http://") || s.starts_with("https://"))
+            .map(str::trim)
+            .filter(|s| is_remote_media_url(s))
     }
 
     pub fn remote_href(&self) -> Option<&str> {
         self.href
             .as_deref()
-            .filter(|s| s.starts_with("http://") || s.starts_with("https://"))
+            .map(str::trim)
+            .filter(|s| is_remote_media_url(s))
+    }
+
+    pub fn remote_avatar(&self) -> Option<&str> {
+        self.avatar
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| is_remote_media_url(s))
     }
 
     pub fn display_image_url(&self) -> Option<&str> {
@@ -362,6 +382,8 @@ pub struct ThreadMessagesResponse {
 pub struct GroupMember {
     pub id: String,
     pub name: String,
+    #[serde(default)]
+    pub avatar: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -526,33 +548,33 @@ impl ThemeMode {
 #[serde(rename_all = "lowercase")]
 pub enum ChatAccent {
     #[default]
-    Ultramarine,
-    Gold,
-    Crimson,
-    Forest,
-    Plum,
+    Blue,
+    Amber,
+    Red,
+    Green,
+    Purple,
     Teal,
     Slate,
 }
 
 impl ChatAccent {
     pub const ALL: [ChatAccent; 7] = [
-        ChatAccent::Ultramarine,
-        ChatAccent::Gold,
-        ChatAccent::Crimson,
-        ChatAccent::Forest,
-        ChatAccent::Plum,
+        ChatAccent::Blue,
+        ChatAccent::Amber,
+        ChatAccent::Red,
+        ChatAccent::Green,
+        ChatAccent::Purple,
         ChatAccent::Teal,
         ChatAccent::Slate,
     ];
 
     pub fn key(&self) -> &'static str {
         match self {
-            ChatAccent::Ultramarine => "ultramarine",
-            ChatAccent::Gold => "gold",
-            ChatAccent::Crimson => "crimson",
-            ChatAccent::Forest => "forest",
-            ChatAccent::Plum => "plum",
+            ChatAccent::Blue => "blue",
+            ChatAccent::Amber => "amber",
+            ChatAccent::Red => "red",
+            ChatAccent::Green => "green",
+            ChatAccent::Purple => "purple",
             ChatAccent::Teal => "teal",
             ChatAccent::Slate => "slate",
         }
@@ -560,11 +582,11 @@ impl ChatAccent {
 
     pub fn label(&self) -> &'static str {
         match self {
-            ChatAccent::Ultramarine => "Ultramarine",
-            ChatAccent::Gold => "Gold",
-            ChatAccent::Crimson => "Crimson",
-            ChatAccent::Forest => "Forest",
-            ChatAccent::Plum => "Plum",
+            ChatAccent::Blue => "Blue",
+            ChatAccent::Amber => "Amber",
+            ChatAccent::Red => "Red",
+            ChatAccent::Green => "Green",
+            ChatAccent::Purple => "Purple",
             ChatAccent::Teal => "Teal",
             ChatAccent::Slate => "Slate",
         }
@@ -572,15 +594,25 @@ impl ChatAccent {
 
     pub fn from_key(s: &str) -> Self {
         match s.to_ascii_lowercase().as_str() {
-            "gold" | "reptdoc_gold" => ChatAccent::Gold,
-            "crimson" => ChatAccent::Crimson,
-            "forest" => ChatAccent::Forest,
-            "plum" => ChatAccent::Plum,
+            "amber" | "yellow" | "gold" | "reptdoc_gold" => ChatAccent::Amber,
+            "red" | "crimson" => ChatAccent::Red,
+            "green" | "forest" => ChatAccent::Green,
+            "purple" | "plum" => ChatAccent::Purple,
             "teal" => ChatAccent::Teal,
             "slate" => ChatAccent::Slate,
-            _ => ChatAccent::Ultramarine,
+            _ => ChatAccent::Blue,
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum WindowOpacityMode {
+    /// Translucent background layers only (keeps text, icons, and bubbles at 100% opacity).
+    #[default]
+    BackgroundOnly,
+    /// Whole-window X11 compositor opacity (`_NET_WM_WINDOW_OPACITY`), keeping GPUI surfaces opaque.
+    WholeWindow,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -588,27 +620,33 @@ impl ChatAccent {
 pub struct AppearanceSettings {
     #[serde(default)]
     pub theme_mode: ThemeMode,
-    #[serde(default)]
+    #[serde(default = "default_true")]
     pub dynamic_color: bool,
     #[serde(default)]
     pub accent: ChatAccent,
     #[serde(default)]
     pub tinted_background: bool,
+    #[serde(default = "default_one")]
+    pub chat_font_scale: f32,
+    #[serde(default = "default_one")]
+    pub window_opacity: f32,
     #[serde(default)]
-    pub amoled_black: bool,
+    pub window_opacity_mode: WindowOpacityMode,
     #[serde(default)]
-    pub ultra_expressive: bool,
+    pub window_blur: bool,
 }
 
 impl Default for AppearanceSettings {
     fn default() -> Self {
         Self {
             theme_mode: ThemeMode::System,
-            dynamic_color: false,
-            accent: ChatAccent::Ultramarine,
+            dynamic_color: true,
+            accent: ChatAccent::Blue,
             tinted_background: false,
-            amoled_black: false,
-            ultra_expressive: false,
+            chat_font_scale: 1.0,
+            window_opacity: 1.0,
+            window_opacity_mode: WindowOpacityMode::BackgroundOnly,
+            window_blur: false,
         }
     }
 }

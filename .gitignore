@@ -1,6 +1,9 @@
-/target/
-*.log
+node_modules/
+build/
+dist/
+coverage/
 .DS_Store
-Thumbs.db
-data/
-*.zalobak
+*.log
+.env*
+!.env.example
+target/

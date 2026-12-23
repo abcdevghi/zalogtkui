@@ -11,9 +11,9 @@ pub mod core_manager;
 pub mod daemon;
 pub mod daemon_client;
 pub mod daemon_ipc;
-pub mod downloads;
 pub mod events;
 pub mod export;
+pub mod gtk_settings;
 pub mod media_cache;
 pub mod relay;
 pub mod scheduler;
@@ -22,6 +22,7 @@ pub mod tray;
 pub mod updater;
 pub mod voice_player;
 pub mod windows_hello;
+pub mod x11_opacity;
 
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
@@ -112,7 +113,6 @@ pub struct DesktopBackend {
     pub call_media: Arc<call_media::NativeCallEngine>,
     pub voice_player: Arc<voice_player::VoicePlayer>,
     pub media_cache: Arc<media_cache::MediaCache>,
-    pub downloads: Arc<downloads::Downloads>,
     daemon: Option<Arc<daemon_client::DaemonClient>>,
     http_client: reqwest::Client,
     event_tx: broadcast::Sender<BackendEvent>,
@@ -169,7 +169,6 @@ impl DesktopBackend {
         let call_media = Arc::new(call_media::NativeCallEngine::new(recordings_dir));
         let voice_player = Arc::new(voice_player::VoicePlayer::new());
         let media_cache = Arc::new(media_cache::MediaCache::new(cache_dir));
-        let downloads = Arc::new(downloads::Downloads::new(&root_dir));
 
         let http_client = reqwest::Client::builder()
             .timeout(Duration::from_secs(30))
@@ -193,7 +192,6 @@ impl DesktopBackend {
             call_media,
             voice_player,
             media_cache,
-            downloads,
             daemon: Some(client),
             http_client,
             event_tx,
@@ -220,7 +218,6 @@ impl DesktopBackend {
         let call_media = Arc::new(call_media::NativeCallEngine::new(recordings_dir));
         let voice_player = Arc::new(voice_player::VoicePlayer::new());
         let media_cache = Arc::new(media_cache::MediaCache::new(cache_dir));
-        let downloads = Arc::new(downloads::Downloads::new(&root_dir));
 
         let http_client = reqwest::Client::builder()
             .timeout(Duration::from_secs(30))
@@ -238,7 +235,6 @@ impl DesktopBackend {
             call_media,
             voice_player,
             media_cache,
-            downloads,
             daemon: None,
             http_client,
             event_tx,
@@ -310,6 +306,11 @@ impl DesktopBackend {
     /// Reads the OS accent color (`#RRGGBB`): Windows DWM, or the XDG portal / GNOME on Linux.
     pub fn system_accent_hex(&self) -> Option<String> {
         core_manager::CoreManager::get_system_accent()
+    }
+
+    /// Reads full system GTK settings (theme name, dark preference, font, animations, CSS palette).
+    pub fn system_gtk_settings(&self) -> gtk_settings::SystemGtkSettings {
+        gtk_settings::load_system_gtk_settings()
     }
 
     fn remote_url(server: &ServerSettings, path_and_query: &str) -> Result<String, String> {

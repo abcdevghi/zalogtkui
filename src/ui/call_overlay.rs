@@ -24,9 +24,9 @@ use crate::ui::icons::{
     ICON_VIDEOCAM_OFF,
 };
 use crate::ui::motion::{self, Enter, Motion};
-use crate::ui::theme::{elevation_shadow, hex, Color, M3Palette};
+use crate::ui::theme::{elevation_shadow, hex, Color, GtkPalette};
 use crate::ui::typography as ty;
-use crate::ui::widgets::{avatar, col, filled_icon_button, m3_select, row};
+use crate::ui::widgets::{avatar, col, filled_icon_button, gtk_select, row};
 use crate::ui::{Message, ZaloApp};
 use crate::utils::{format_duration_secs, now_ms};
 
@@ -49,7 +49,7 @@ struct VideoCache {
 /// The incoming / outgoing / connected call overlay, if a call is active (or still animating out).
 pub fn view_call_overlay(
     app: &ZaloApp,
-    p: &M3Palette,
+    p: &GtkPalette,
     window: &mut Window,
     cx: &mut Context<ZaloApp>,
 ) -> Option<AnyElement> {
@@ -95,17 +95,12 @@ pub fn view_call_overlay(
         other => other.to_string(),
     };
 
-    let avatar_url = app
-        .threads
-        .iter()
-        .find(|th| th.id == call.caller_id)
-        .map(|th| th.avatar.clone())
-        .unwrap_or_default();
+    let caller_avatar = app.user_avatar(&call.caller_id);
     let avatar_key = format!("user:{}", call.caller_id);
     let make_avatar = |size: f32| {
         avatar(
             &caller_name,
-            app.image(&avatar_url),
+            caller_avatar.clone(),
             &avatar_key,
             false,
             size,
@@ -425,11 +420,11 @@ pub fn view_call_overlay(
 /// A pulsing "live" dot before the running timer; its repeating animation also re-renders the
 /// overlay a few times a second so the clock keeps ticking.
 trait ConnectedDot {
-    fn when_connected(self, connected: bool, p: &M3Palette) -> Self;
+    fn when_connected(self, connected: bool, p: &GtkPalette) -> Self;
 }
 
 impl ConnectedDot for Div {
-    fn when_connected(self, connected: bool, p: &M3Palette) -> Self {
+    fn when_connected(self, connected: bool, p: &GtkPalette) -> Self {
         if !connected {
             return self;
         }
@@ -449,7 +444,7 @@ impl ConnectedDot for Div {
 }
 
 /// Concentric rings that expand and fade behind the avatar, staggered by a third of a cycle.
-fn pulse_hero(avatar_el: AnyElement, strong: bool, p: &M3Palette, motion: Motion) -> Div {
+fn pulse_hero(avatar_el: AnyElement, strong: bool, p: &GtkPalette, motion: Motion) -> Div {
     let mut hero = div()
         .relative()
         .size(px(PULSE_BOX))
@@ -491,7 +486,7 @@ fn pulse_hero(avatar_el: AnyElement, strong: bool, p: &M3Palette, motion: Motion
 }
 
 /// A round action button with its caption underneath.
-fn labelled_button(label: &str, button: impl IntoElement, p: &M3Palette) -> Div {
+fn labelled_button(label: &str, button: impl IntoElement, p: &GtkPalette) -> Div {
     col()
         .items_center()
         .gap(px(8.0))
@@ -517,7 +512,7 @@ fn device_picker(
     devices: &[String],
     selected: Option<&str>,
     on_select: fn(String) -> Message,
-    p: &M3Palette,
+    p: &GtkPalette,
     cx: &Context<ZaloApp>,
 ) -> Div {
     let options: Vec<(SharedString, Message)> = devices
@@ -529,7 +524,7 @@ fn device_picker(
         .flex_none()
         .gap(px(4.0))
         .child(ty::label_medium(label).text_color(p.on_surface_variant))
-        .child(m3_select(
+        .child(gtk_select(
             id,
             placeholder,
             selected.map(|s| SharedString::from(s.to_string())),
