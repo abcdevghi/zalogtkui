@@ -547,11 +547,17 @@ impl ThemeMode {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum ChatAccent {
+    // Aliases keep settings saved under the previous accent names readable.
     #[default]
+    #[serde(alias = "ultramarine")]
     Blue,
+    #[serde(alias = "gold", alias = "reptdoc_gold", alias = "yellow")]
     Amber,
+    #[serde(alias = "crimson")]
     Red,
+    #[serde(alias = "forest")]
     Green,
+    #[serde(alias = "plum")]
     Purple,
     Teal,
     Slate,

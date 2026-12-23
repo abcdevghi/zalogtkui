@@ -504,8 +504,9 @@ pub enum Message {
     LightboxStep(isize),
     LightboxZoom(f32),
     SaveMediaToDisk { url: String, suggested_name: String },
-    OpenDownloadedFile { url: String, suggested_name: String },
-    OpenDownloadedFileFinished(Result<(), String>),
+    /// Save an attachment to Downloads (once) and open it in its default app.
+    OpenAttachment { url: String, name: String, ext: Option<String> },
+    AttachmentOpened { url: String, result: Result<String, String> },
     OpenHistorySyncModal,
     HistorySyncLoaded(Result<HistorySyncStatus, String>),
     StartHistorySync,
@@ -847,6 +848,8 @@ pub struct ZaloApp {
     /// Downloaded pictures by URL, decoded and kept under a memory budget (see `pictures.rs`).
     pub pictures: pictures::PictureStore,
     pub image_inflight: HashSet<String>,
+    /// Attachment links being downloaded to open, so a double click downloads once.
+    pub attachments_opening: HashSet<String>,
     /// Pictures whose last download or decode failed (shown as an error, not a spinner).
     pub image_failed: HashSet<String>,
     pub lightbox_gallery: Vec<(String, String)>,
@@ -1139,6 +1142,7 @@ impl ZaloApp {
             storage_breakdown: StorageBreakdown::default(),
             pictures: pictures::PictureStore::default(),
             image_inflight: HashSet::new(),
+            attachments_opening: HashSet::new(),
             image_failed: HashSet::new(),
             lightbox_gallery: Vec::new(),
             lightbox_index: 0,

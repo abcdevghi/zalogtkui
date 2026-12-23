@@ -1383,9 +1383,10 @@ fn lightbox(
             "Open externally",
             ButtonKind::Outlined,
             &lightbox_outline_palette(p),
-            Message::OpenDownloadedFile {
+            Message::OpenAttachment {
                 url: url.to_string(),
-                suggested_name: title.to_string(),
+                name: title.to_string(),
+                ext: None,
             },
             cx,
         ));

@@ -1028,7 +1028,8 @@ mod tests {
         let t = base.with_window_opacity(0.65);
         assert!((t.background.a - 0.65).abs() < 0.001);
         assert!((t.chat.chat_bg.a - 0.65).abs() < 0.001);
-        assert!((t.surface_container.a - 0.65).abs() < 0.001);
+        // Header bars are thinned further than the panes (HEADER_FLOOR, HEADER_WEIGHT).
+        assert!((t.surface_container.a - 0.35125).abs() < 0.001);
         assert_eq!(t.on_surface.a, 1.0);
         assert_eq!(t.chat.on_incoming.a, 1.0);
         assert_eq!(t.chat.incoming.a, 1.0);

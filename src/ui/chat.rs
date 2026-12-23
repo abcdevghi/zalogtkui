@@ -3343,7 +3343,11 @@ fn view_attachment(
                         .px(px(12.0))
                         .py(px(10.0))
                         .on_click_msg(
-                            Message::OpenDownloadedFile { url: href, suggested_name },
+                            Message::OpenAttachment {
+                                url: href,
+                                name: name.to_string(),
+                                ext: att.file_ext.clone(),
+                            },
                             cx,
                         )
                         .child(card_inner),

@@ -432,7 +432,8 @@ fn find_installed_theme_css(theme_name: &str, want_dark: bool) -> Option<PathBuf
 
 /// Parses `gdbus` output of `org.freedesktop.appearance color-scheme` (0=none, 1=dark, 2=light).
 pub fn parse_portal_color_scheme(output: &str) -> Option<bool> {
-    for tok in output.split(|c: char| !c.is_ascii_digit()) {
+    // The value comes last: gdbus prints `uint32 1`, where the type name also contains digits.
+    for tok in output.split(|c: char| !c.is_ascii_digit()).rev() {
         if let Ok(v) = tok.parse::<u32>() {
             return match v {
                 1 => Some(true),

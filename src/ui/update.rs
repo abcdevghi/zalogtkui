@@ -4291,30 +4291,30 @@ impl ZaloApp {
                     Message::ActionResult,
                 )
             }
-            Message::OpenDownloadedFile {
-                url,
-                suggested_name,
-            } => {
-                let cache = self.backend.media_cache.clone();
-                self.show_toast(format!("Opening {suggested_name}…"));
+            Message::OpenAttachment { url, name, ext } => {
+                if !self.attachments_opening.insert(url.clone()) {
+                    return Task::none();
+                }
+                self.show_toast(format!("Opening {name}…"));
+                let downloads = self.backend.downloads.clone();
                 Task::perform(
                     async move {
-                        let path = cache.download_to_file(&url, &suggested_name).await?;
-                        tokio::task::spawn_blocking(move || {
-                            open::that(&path).map_err(|e| {
-                                format!("Failed to open {}: {e}", path.display())
+                        let result = match downloads.fetch(&url, &name, ext.as_deref()).await {
+                            Ok(path) => tokio::task::spawn_blocking(move || {
+                                crate::backend::downloads::open_saved(&path)
                             })
-                        })
-                        .await
-                        .map_err(|e| format!("Failed to open file: {e}"))?
+                            .await
+                            .unwrap_or_else(|e| Err(format!("Couldn't open the file: {e}"))),
+                            Err(err) => Err(err),
+                        };
+                        (url, result)
                     },
-                    Message::OpenDownloadedFileFinished,
+                    |(url, result)| Message::AttachmentOpened { url, result },
                 )
             }
-            Message::OpenDownloadedFileFinished(result) => {
-                if let Err(err) = result {
-                    self.show_toast(err);
-                }
+            Message::AttachmentOpened { url, result } => {
+                self.attachments_opening.remove(&url);
+                self.show_toast(result.unwrap_or_else(|err| err));
                 Task::none()
             }
             Message::OpenHistorySyncModal => {

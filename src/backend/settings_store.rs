@@ -93,7 +93,7 @@ pub fn default_settings() -> Value {
         },
         "appearance": {
             "theme": "system",
-            "accent": "ultramarine",
+            "accent": "blue",
             "useSystemAccent": true,
             "density": "comfortable",
             "fontSize": "medium"
