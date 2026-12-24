@@ -384,6 +384,7 @@ pub enum Message {
 
     // Message actions
     ToggleMessageActions(String),
+    ToggleReactionPickerExpanded,
     PeekMessage(String),
     SendReaction {
         tref: ThreadRef,
@@ -392,7 +393,9 @@ pub enum Message {
         custom: bool,
     },
     CustomReactInputChanged(String),
-    SendCustomReaction { tref: ThreadRef, msg_id: String },
+    SendCustomReaction { tref: ThreadRef, msg_id: String, reaction: String },
+    ClearCustomReaction { tref: ThreadRef, msg_id: String, reaction: String },
+    RecentCustomReactionClicked { tref: ThreadRef, msg_id: String, reaction: String },
     CopyText(String),
     OpenExternalUrl(String),
     RecallMessage { tref: ThreadRef, msg_id: String },
@@ -792,6 +795,7 @@ pub struct ZaloApp {
     pub in_chat_search_cursor: usize,
     pub keyboard_modifiers: Modifiers,
     pub expanded_msg_id: Option<String>,
+    pub reaction_picker_expanded: bool,
     pub custom_react_input: String,
     pub multi_select_mode: bool,
     pub selected_msg_ids: HashSet<String>,
@@ -1091,6 +1095,7 @@ impl ZaloApp {
             in_chat_search_cursor: 0,
             keyboard_modifiers: Modifiers::default(),
             expanded_msg_id: None,
+            reaction_picker_expanded: false,
             custom_react_input: String::new(),
             multi_select_mode: false,
             selected_msg_ids: HashSet::new(),

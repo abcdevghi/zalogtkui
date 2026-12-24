@@ -282,6 +282,16 @@ pub struct ReactionSummary {
     pub mine_count: i32,
 }
 
+/// A reaction the user can pick in the extended picker. `preset` reactions use the standard
+/// `reaction` field with no `custom` flag; anything else (hidden codes, typed text, recents) is
+/// sent to `zalo-server` as `custom: true`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReactionChoice {
+    pub key: String,
+    pub emoji: String,
+    pub custom: bool,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatMessage {
@@ -831,6 +841,9 @@ pub struct DesktopSettings {
     pub hide_avatars: bool,
     #[serde(default)]
     pub hide_names: bool,
+    /// The user's recently typed custom reactions, most recent first, for one-tap reuse.
+    #[serde(default)]
+    pub recent_custom_reactions: Vec<String>,
 }
 
 fn default_lock_timeout() -> u64 {
@@ -904,6 +917,7 @@ impl Default for DesktopSettings {
             hide_messages: false,
             hide_avatars: false,
             hide_names: false,
+            recent_custom_reactions: Vec::new(),
         }
     }
 }
@@ -932,14 +946,44 @@ impl DeliveryState {
     }
 }
 
-pub const QUICK_REACTIONS: [(&str, &str); 6] = [
+/// All preset reactions `zalo-server` accepts as standard (non-custom) reactions, keyed by the
+/// same names `zalo-server` uses. The first six are Zalo's quick-reaction pill; the rest are
+/// reachable through the extended picker in this fork (upstream keeps only the quick six).
+pub const QUICK_REACTIONS: [(&str, &str); 15] = [
     ("heart", "❤️"),
     ("like", "👍"),
     ("haha", "😆"),
     ("wow", "😮"),
     ("cry", "😭"),
     ("angry", "😡"),
+    ("kiss", "😘"),
+    ("tears_of_joy", "😂"),
+    ("dislike", "👎"),
+    ("rose", "🌹"),
+    ("broken_heart", "💔"),
+    ("ok", "👌"),
+    ("pray", "🙏"),
+    ("thanks", "🙏"),
+    ("handclap", "👏"),
 ];
+
+/// Zalo reaction codes `zalo-server` passes through as standard reactions but that aren't in its
+/// preset list, so clicking them here sends `custom: true` with the raw code. `key` is what we
+/// store/display under; `code` is what Zalo's wire protocol expects.
+pub const HIDDEN_REACTIONS: [(&str, &str, &str); 9] = [
+    ("shit", "/-shit", "💩"),
+    ("bomb", "/-bome", "💣"),
+    ("beer", "/-beer", "🍺"),
+    ("punch", "/-punch", "👊"),
+    ("loveu", "/-loveu", "🤟"),
+    ("birthday", "/-bd", "🎂"),
+    ("bye", ":-bye", "👋"),
+    ("very_sad", ":((", "😭"),
+    ("sad2", ":-<", "😞"),
+];
+
+/// Longest custom reaction `zalo-server` accepts, in characters.
+pub const MAX_CUSTOM_REACTION_CHARS: usize = 30;
 
 #[cfg(test)]
 mod app_lock_tests {

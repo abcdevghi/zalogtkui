@@ -27,7 +27,8 @@ use gpui_kit::{
 };
 
 use crate::models::{
-    Attachment, ChatMessage, DeliveryState, Mention, PollDetail, ThreadSummary, QUICK_REACTIONS,
+    Attachment, ChatMessage, DeliveryState, HIDDEN_REACTIONS, MAX_CUSTOM_REACTION_CHARS, Mention,
+    PollDetail, ThreadSummary, QUICK_REACTIONS,
 };
 use crate::ui::composer;
 use crate::ui::icons::{
@@ -2605,11 +2606,17 @@ fn reactions_row(
 ) -> Div {
     let mut r = row().gap(px(4.0)).flex_wrap();
     for (idx, rx) in msg.reactions.iter().enumerate() {
+        let emoji = HIDDEN_REACTIONS
+            .iter()
+            .find(|(_, code, _)| *code == rx.key)
+            .map(|(_, _, emoji)| *emoji)
+            .unwrap_or(&rx.emoji);
         let label = if rx.count > 1 {
-            format!("{} {}", rx.emoji, rx.count)
+            format!("{} {}", emoji, rx.count)
         } else {
-            rx.emoji.clone()
+            emoji.to_string()
         };
+        let is_preset = QUICK_REACTIONS.iter().any(|(k, _)| *k == rx.key);
         let bg = if rx.mine {
             p.secondary_container
         } else {
@@ -2633,7 +2640,7 @@ fn reactions_row(
                     tref: thread.thread_ref(),
                     msg_id: msg.id.clone(),
                     reaction: rx.key.clone(),
-                    custom: !QUICK_REACTIONS.iter().any(|(k, _)| *k == rx.key),
+                    custom: !is_preset,
                 },
                 cx,
             )
@@ -2720,85 +2727,218 @@ fn focused_message_overlay(
         .when(msg.is_self, |el| el.items_end())
         .when(!msg.is_self, |el| el.items_start());
 
-    // ---- Floating quick reactions pill
+    // ---- Reaction picker: main 5 + expand button, or full 6-column grid + custom input.
     if !msg.recalled {
-        let mut reacts = row().gap(px(2.0));
-        for (rkey, emoji) in QUICK_REACTIONS {
-            let mine = msg.reactions.iter().any(|r| r.mine && r.key == rkey);
-            let mut btn = pressable(
-                SharedString::from(format!("focus-rx-{}-{rkey}", msg.id)),
-                p.on_surface,
+        const GRID_COLS: usize = 6;
+        const CELL_SIZE: f32 = 44.0;
+        const CELL_GAP: f32 = 2.0;
+        const GRID_WIDTH: f32 =
+            GRID_COLS as f32 * CELL_SIZE + (GRID_COLS - 1) as f32 * CELL_GAP;
+
+        let make_react_cell = |id: String,
+                               emoji: &'static str,
+                               emoji_size: f32,
+                               mine: bool,
+                               reaction: String,
+                               custom: bool,
+                               cx: &mut Context<ZaloApp>| {
+            let mut btn = pressable(SharedString::from(id), p.on_surface)
+                .radius(22.0)
+                .pressed_radius(14.0)
+                .motion(motion)
+                .size(px(CELL_SIZE))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .on_click_msg(
+                    Message::SendReaction {
+                        tref: thread.thread_ref(),
+                        msg_id: msg.id.clone(),
+                        reaction,
+                        custom,
+                    },
+                    cx,
+                )
+                .child(div().text_size(px(emoji_size)).child(emoji));
+            if mine {
+                btn = btn.surface(p.primary_container);
+            }
+            btn
+        };
+
+        let mut pill_body = col().items_center().gap(px(6.0));
+
+        if !app.reaction_picker_expanded {
+            let mut quick_row = row().gap(px(CELL_GAP));
+            for (rkey, emoji) in QUICK_REACTIONS.iter().take(5) {
+                let mine = msg.reactions.iter().any(|r| r.mine && r.key == *rkey);
+                quick_row = quick_row.child(make_react_cell(
+                    format!("focus-rx-{}-{rkey}", msg.id),
+                    emoji,
+                    24.0,
+                    mine,
+                    (*rkey).to_string(),
+                    false,
+                    cx,
+                ));
+            }
+            let expand_btn = pressable(
+                SharedString::from(format!("focus-rx-expand-{}", msg.id)),
+                p.on_surface_variant,
             )
+            .surface(p.surface_container_highest)
             .radius(22.0)
             .pressed_radius(14.0)
             .motion(motion)
-            .size(px(44.0))
+            .size(px(CELL_SIZE))
             .flex_none()
             .flex()
             .items_center()
             .justify_center()
-            .on_click_msg(
-                Message::SendReaction {
+            .on_click_msg(Message::ToggleReactionPickerExpanded, cx)
+            .child(svg_icon(ICON_EXPAND_MORE, 22.0, p.on_surface_variant));
+            pill_body = pill_body.child(quick_row.child(expand_btn));
+        } else {
+            let mut grid = row().w(px(GRID_WIDTH)).gap(px(CELL_GAP)).flex_wrap();
+            for (rkey, emoji) in QUICK_REACTIONS {
+                let mine = msg.reactions.iter().any(|r| r.mine && r.key == rkey);
+                grid = grid.child(make_react_cell(
+                    format!("focus-rx-{}-{rkey}", msg.id),
+                    emoji,
+                    24.0,
+                    mine,
+                    rkey.to_string(),
+                    false,
+                    cx,
+                ));
+            }
+            for (key, code, emoji) in HIDDEN_REACTIONS {
+                let mine = msg.reactions.iter().any(|r| r.mine && r.key == code);
+                grid = grid.child(make_react_cell(
+                    format!("focus-rx-hidden-{}-{}", key, msg.id),
+                    emoji,
+                    22.0,
+                    mine,
+                    code.to_string(),
+                    true,
+                    cx,
+                ));
+            }
+            pill_body = pill_body.child(grid);
+
+            // Custom emoji/text box (mirrors zalo-server's 30-char custom-reaction limit).
+            let custom_input = app.text_input(
+                "chat-custom-react",
+                &app.custom_react_input,
+                InputOptions::placeholder("Custom emoji or text…"),
+                Message::CustomReactInputChanged,
+                Some(Message::SendCustomReaction {
                     tref: thread.thread_ref(),
                     msg_id: msg.id.clone(),
-                    reaction: rkey.to_string(),
-                    custom: false,
+                    reaction: app.custom_react_input.clone(),
+                }),
+                window,
+                cx,
+            );
+            let trimmed = app.custom_react_input.trim();
+            let chars = trimmed.chars().count();
+            let can_send_custom = !trimmed.is_empty() && chars <= MAX_CUSTOM_REACTION_CHARS;
+            let counter = ty::label_small(format!("{chars}/30"))
+                .text_color(if can_send_custom { p.on_surface_variant } else { p.error })
+                .whitespace_nowrap();
+            let send_btn = filled_icon_button(
+                "chat-custom-react-send",
+                ICON_SEND,
+                32.0,
+                p.primary,
+                p.on_primary,
+                Message::SendCustomReaction {
+                    tref: thread.thread_ref(),
+                    msg_id: msg.id.clone(),
+                    reaction: app.custom_react_input.clone(),
                 },
                 cx,
             )
-            .child(div().text_size(px(24.0)).child(emoji));
-            if mine {
-                btn = btn.surface(p.primary_container);
+            .motion(motion)
+            .disabled(!can_send_custom);
+            let collapse_btn = pressable(
+                SharedString::from(format!("focus-rx-collapse-{}", msg.id)),
+                p.on_surface_variant,
+            )
+            .radius(16.0)
+            .pressed_radius(10.0)
+            .motion(motion)
+            .size(px(32.0))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .on_click_msg(Message::ToggleReactionPickerExpanded, cx)
+            .child(svg_icon(ICON_ARROW_UP, 18.0, p.on_surface_variant));
+            pill_body = pill_body.child(
+                row()
+                    .w(px(GRID_WIDTH))
+                    .gap(px(6.0))
+                    .px(px(2.0))
+                    .child(collapse_btn)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .h(px(34.0))
+                            .px(px(12.0))
+                            .rounded_full()
+                            .bg(p.surface_container_highest)
+                            .flex()
+                            .items_center()
+                            .child(bare_input(&custom_input).text_size(px(14.0)))
+                            .child(counter),
+                    )
+                    .child(send_btn),
+            );
+
+            // Recently typed custom reactions (one-tap chips).
+            let recents = &app.settings.recent_custom_reactions;
+            if !recents.is_empty() {
+                let mut recent_row = row().w(px(GRID_WIDTH)).gap(px(4.0)).flex_wrap();
+                for reaction in recents {
+                    let mine = msg.reactions.iter().any(|r| r.mine && r.key == reaction.as_str());
+                    let mut btn = pressable(
+                        SharedString::from(format!("focus-rx-recent-{}-{}", reaction, msg.id)),
+                        p.on_surface,
+                    )
+                    .radius(22.0)
+                    .pressed_radius(14.0)
+                    .motion(motion)
+                    .flex_none()
+                    .on_click_msg(
+                        Message::RecentCustomReactionClicked {
+                            tref: thread.thread_ref(),
+                            msg_id: msg.id.clone(),
+                            reaction: reaction.clone(),
+                        },
+                        cx,
+                    )
+                    .child(
+                        div()
+                            .px(px(8.0))
+                            .py(px(4.0))
+                            .child(
+                                ty::label_medium(truncate_chars(reaction, 14))
+                                    .text_color(p.on_surface)
+                                    .whitespace_nowrap(),
+                            ),
+                    );
+                    if mine {
+                        btn = btn.surface(p.primary_container);
+                    }
+                    recent_row = recent_row.child(btn);
+                }
+                pill_body = pill_body.child(recent_row);
             }
-            reacts = reacts.child(btn);
         }
-        let mut pill_body = col().items_center().gap(px(6.0)).child(reacts);
-        let custom_input = app.text_input(
-            "chat-custom-react",
-            &app.custom_react_input,
-            InputOptions::placeholder("Custom emoji or text…"),
-            Message::CustomReactInputChanged,
-            Some(Message::SendCustomReaction {
-                tref: thread.thread_ref(),
-                msg_id: msg.id.clone(),
-            }),
-            window,
-            cx,
-        );
-        let can_send_custom = !app.custom_react_input.trim().is_empty();
-        let send_btn = filled_icon_button(
-            "chat-custom-react-send",
-            ICON_SEND,
-            32.0,
-            p.primary,
-            p.on_primary,
-            Message::SendCustomReaction {
-                tref: thread.thread_ref(),
-                msg_id: msg.id.clone(),
-            },
-            cx,
-        )
-        .motion(motion)
-        .disabled(!can_send_custom);
-        pill_body = pill_body.child(
-            row()
-                .w(px(252.0))
-                .gap(px(6.0))
-                .px(px(4.0))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .h(px(34.0))
-                        .px(px(12.0))
-                        .rounded_full()
-                        .bg(p.surface_container_highest)
-                        .flex()
-                        .items_center()
-                        .child(bare_input(&custom_input).text_size(px(14.0))),
-                )
-                .child(send_btn),
-        );
+
         stack_col = stack_col.child(
             div()
                 .id("focus-react-pill")

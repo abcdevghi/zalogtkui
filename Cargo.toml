@@ -104,3 +104,17 @@ strip = "none"
 [profile.release-linux]
 inherits = "release"
 strip = "symbols"
+
+[profile.dev]
+debug = "line-tables-only"
+split-debuginfo = "unpacked"
+
+[profile.dev.package."*"]
+opt-level = 2
+
+# Fast optimized build for local testing (skips LTO and parallelizes codegen).
+[profile.dev-fast]
+inherits = "release"
+lto = "off"
+codegen-units = 16
+debug = "line-tables-only"

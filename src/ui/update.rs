@@ -16,9 +16,9 @@ use crate::backend::tray::{spawn_exit_watchdog, TrayCommand};
 use crate::backend::BackendEvent;
 use crate::models::{
     ActiveCall, BoardNoteItem, ChatLabel, ChatMessage, CorePrefs, FoundUser, FriendRequest,
-    GroupLinkInfo, GroupMember, HistorySyncStatus, MessageSearchHit, Person, PollDetail,
-    QuickReplyTemplate, SavedMessage, SessionStatus, StickerInfo, ThreadMessagesResponse,
-    ThreadRef, ThreadSummary,
+    GroupLinkInfo, GroupMember, HistorySyncStatus, MAX_CUSTOM_REACTION_CHARS, MessageSearchHit,
+    Person, PollDetail, QuickReplyTemplate, SavedMessage, SessionStatus, StickerInfo,
+    ThreadMessagesResponse, ThreadRef, ThreadSummary,
 };
 use crate::utils::{format_bytes, now_ms, sha256_hex};
 
@@ -2937,11 +2937,16 @@ impl ZaloApp {
             // ---- Message Actions ----
             Message::ToggleMessageActions(id) => {
                 self.custom_react_input.clear();
+                self.reaction_picker_expanded = false;
                 if self.expanded_msg_id.as_deref() == Some(id.as_str()) {
                     self.expanded_msg_id = None;
                 } else {
                     self.expanded_msg_id = Some(id);
                 }
+                Task::none()
+            }
+            Message::ToggleReactionPickerExpanded => {
+                self.reaction_picker_expanded = !self.reaction_picker_expanded;
                 Task::none()
             }
             Message::PeekMessage(id) => {
@@ -2957,6 +2962,7 @@ impl ZaloApp {
                 custom,
             } => {
                 self.expanded_msg_id = None;
+                self.reaction_picker_expanded = false;
                 let payload = reaction_request_payload(&reaction, custom);
                 let b = self.backend.clone();
                 let s = self.settings.server.clone();
@@ -2981,12 +2987,41 @@ impl ZaloApp {
                 self.custom_react_input = v;
                 Task::none()
             }
-            Message::SendCustomReaction { tref, msg_id } => {
-                let reaction = self.custom_react_input.trim().to_string();
-                self.custom_react_input.clear();
-                if reaction.is_empty() {
+            Message::SendCustomReaction { tref, msg_id, reaction } => {
+                let trimmed = reaction.trim();
+                if trimmed.is_empty() || trimmed.chars().count() > MAX_CUSTOM_REACTION_CHARS {
+                    self.custom_react_input.clear();
                     return Task::none();
                 }
+                let reaction = trimmed.to_string();
+                self.custom_react_input.clear();
+                self.settings.recent_custom_reactions.retain(|r| r != &reaction);
+                self.settings
+                    .recent_custom_reactions
+                    .insert(0, reaction.clone());
+                self.settings.recent_custom_reactions.truncate(8);
+                self.save_settings();
+                Task::done(Message::SendReaction {
+                    tref,
+                    msg_id,
+                    reaction,
+                    custom: true,
+                })
+            }
+            Message::ClearCustomReaction { tref, msg_id, reaction } => {
+                if let Some(pos) = self.settings.recent_custom_reactions.iter().position(|r| r == &reaction) {
+                    self.settings.recent_custom_reactions.remove(pos);
+                    self.save_settings();
+                }
+                Task::none()
+            }
+            Message::RecentCustomReactionClicked { tref, msg_id, reaction } => {
+                self.settings.recent_custom_reactions.retain(|r| r != &reaction);
+                self.settings
+                    .recent_custom_reactions
+                    .insert(0, reaction.clone());
+                self.settings.recent_custom_reactions.truncate(8);
+                self.save_settings();
                 Task::done(Message::SendReaction {
                     tref,
                     msg_id,
@@ -5776,9 +5811,6 @@ fn reconcile_pending_placeholder(list: &mut Vec<ChatMessage>, incoming: &ChatMes
 
 /// Builds the JSON payload for `PUT /api/threads/{kind}/{id}/messages/{msgId}/reaction`.
 ///
-/// `zalo-server` rejects any non-preset reaction unless `"custom": true` is sent. Setting it
-/// whenever `custom` is true OR `reaction` is non-empty and not one of `QUICK_REACTIONS` ensures
-/// both typed custom reactions and clicks on existing custom reaction chips succeed.
 fn reaction_request_payload(reaction: &str, custom: bool) -> Value {
     let trimmed = reaction.trim();
     let is_preset = crate::models::QUICK_REACTIONS
@@ -5921,6 +5953,20 @@ mod reaction_tests {
         assert_eq!(
             reaction_request_payload("sad", false),
             json!({ "reaction": "sad", "custom": true })
+        );
+        // All 15 preset keys stay non-custom; "tears_of_joy" and "handclap" are presets too.
+        assert_eq!(
+            reaction_request_payload("tears_of_joy", false),
+            json!({ "reaction": "tears_of_joy" })
+        );
+        assert_eq!(
+            reaction_request_payload("handclap", false),
+            json!({ "reaction": "handclap" })
+        );
+        // Hidden Zalo codes (e.g. "/-shit") are not preset keys, so they go custom.
+        assert_eq!(
+            reaction_request_payload("/-shit", false),
+            json!({ "reaction": "/-shit", "custom": true })
         );
     }
 
