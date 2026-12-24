@@ -1054,7 +1054,6 @@ fn view_extras_page(
     sections.push(group(
         vec![
             toggle("dbl-react", "Double-click to react", "Quickly send a ❤️ reaction on double-click", s.double_click_react, Message::SetDoubleClickReact),
-            toggle("custom-react", "Custom reactions", "Allow typing any custom emoji/text in the reaction bar", s.custom_reactions, Message::SetCustomReactions),
             toggle("saved", "Saved messages", "Bookmark important messages into a personal Saved drawer", s.saved_messages_enabled, Message::SetSavedMessagesEnabled),
         ],
         app, p, cx,

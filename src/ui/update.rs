@@ -4787,11 +4787,6 @@ impl ZaloApp {
                 self.save_settings();
                 Task::none()
             }
-            Message::SetCustomReactions(v) => {
-                self.settings.custom_reactions = v;
-                self.save_settings();
-                Task::none()
-            }
             Message::SetSavedMessagesEnabled(v) => {
                 self.settings.saved_messages_enabled = v;
                 self.save_settings();
@@ -5913,6 +5908,19 @@ mod reaction_tests {
         assert_eq!(
             reaction_request_payload("heart", true),
             json!({ "reaction": "heart", "custom": true })
+        );
+        // "cry" is the preset key for 😭; "sad" is not a server preset.
+        assert_eq!(
+            reaction_request_payload("cry", false),
+            json!({ "reaction": "cry" })
+        );
+        assert_eq!(
+            reaction_request_payload("cry", true),
+            json!({ "reaction": "cry", "custom": true })
+        );
+        assert_eq!(
+            reaction_request_payload("sad", false),
+            json!({ "reaction": "sad", "custom": true })
         );
     }
 

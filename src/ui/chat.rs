@@ -2753,54 +2753,52 @@ fn focused_message_overlay(
             reacts = reacts.child(btn);
         }
         let mut pill_body = col().items_center().gap(px(6.0)).child(reacts);
-        if app.settings.custom_reactions {
-            let custom_input = app.text_input(
-                "chat-custom-react",
-                &app.custom_react_input,
-                InputOptions::placeholder("Custom emoji or text…"),
-                Message::CustomReactInputChanged,
-                Some(Message::SendCustomReaction {
-                    tref: thread.thread_ref(),
-                    msg_id: msg.id.clone(),
-                }),
-                window,
-                cx,
-            );
-            let can_send_custom = !app.custom_react_input.trim().is_empty();
-            let send_btn = filled_icon_button(
-                "chat-custom-react-send",
-                ICON_SEND,
-                32.0,
-                p.primary,
-                p.on_primary,
-                Message::SendCustomReaction {
-                    tref: thread.thread_ref(),
-                    msg_id: msg.id.clone(),
-                },
-                cx,
-            )
-            .motion(motion)
-            .disabled(!can_send_custom);
-            pill_body = pill_body.child(
-                row()
-                    .w(px(252.0))
-                    .gap(px(6.0))
-                    .px(px(4.0))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(0.0))
-                            .h(px(34.0))
-                            .px(px(12.0))
-                            .rounded_full()
-                            .bg(p.surface_container_highest)
-                            .flex()
-                            .items_center()
-                            .child(bare_input(&custom_input).text_size(px(14.0))),
-                    )
-                    .child(send_btn),
-            );
-        }
+        let custom_input = app.text_input(
+            "chat-custom-react",
+            &app.custom_react_input,
+            InputOptions::placeholder("Custom emoji or text…"),
+            Message::CustomReactInputChanged,
+            Some(Message::SendCustomReaction {
+                tref: thread.thread_ref(),
+                msg_id: msg.id.clone(),
+            }),
+            window,
+            cx,
+        );
+        let can_send_custom = !app.custom_react_input.trim().is_empty();
+        let send_btn = filled_icon_button(
+            "chat-custom-react-send",
+            ICON_SEND,
+            32.0,
+            p.primary,
+            p.on_primary,
+            Message::SendCustomReaction {
+                tref: thread.thread_ref(),
+                msg_id: msg.id.clone(),
+            },
+            cx,
+        )
+        .motion(motion)
+        .disabled(!can_send_custom);
+        pill_body = pill_body.child(
+            row()
+                .w(px(252.0))
+                .gap(px(6.0))
+                .px(px(4.0))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .h(px(34.0))
+                        .px(px(12.0))
+                        .rounded_full()
+                        .bg(p.surface_container_highest)
+                        .flex()
+                        .items_center()
+                        .child(bare_input(&custom_input).text_size(px(14.0))),
+                )
+                .child(send_btn),
+        );
         stack_col = stack_col.child(
             div()
                 .id("focus-react-pill")

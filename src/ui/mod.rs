@@ -565,7 +565,6 @@ pub enum Message {
     SetHideAvatars(bool),
     SetHideNames(bool),
     SetDoubleClickReact(bool),
-    SetCustomReactions(bool),
     SetSavedMessagesEnabled(bool),
     SetLabelsEnabled(bool),
     SetQuickRepliesEnabled(bool),

@@ -1,13 +1,13 @@
 [package]
 name = "zalom3ui-windows"
-version = "0.1.2"
+version = "0.1.3"
 edition = "2021"
 description = "Zalỏ — Native Rust (GPUI) GTK4 / Libadwaita desktop client powered by the zalom3ui Rust core"
 repository = "https://github.com/abcdevghi/zalogtkui"
 
 # Title of the GitHub release published for this version (see README, "Publishing desktop updates").
 [package.metadata.release]
-title = "Zalỏ Developer Preview v0.1.2"
+title = "Zalỏ Developer Preview v0.1.3"
 
 [lib]
 name = "zalom3ui_windows_lib"

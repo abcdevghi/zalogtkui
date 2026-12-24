@@ -772,8 +772,6 @@ pub struct DesktopSettings {
     #[serde(default)]
     pub double_click_react: bool,
     #[serde(default)]
-    pub custom_reactions: bool,
-    #[serde(default)]
     pub saved_messages_enabled: bool,
     #[serde(default)]
     pub saved_messages: Vec<SavedMessage>,
@@ -876,7 +874,6 @@ impl Default for DesktopSettings {
             app_lock_windows_hello: false,
             perf_overlay: false,
             double_click_react: false,
-            custom_reactions: false,
             saved_messages_enabled: false,
             saved_messages: Vec::new(),
             labels_enabled: false,
@@ -940,7 +937,7 @@ pub const QUICK_REACTIONS: [(&str, &str); 6] = [
     ("like", "👍"),
     ("haha", "😆"),
     ("wow", "😮"),
-    ("sad", "😭"),
+    ("cry", "😭"),
     ("angry", "😡"),
 ];
 
